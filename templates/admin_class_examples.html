@@ -1,0 +1,720 @@
+{% extends "admin_base.html" %}
+{% block title %}Class Examples · {{ cfg.app_name }}{% endblock %}
+{% block content %}
+<div class="section-header">
+  <div class="section-title">
+    <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 7h16M7 3v4m10-4v4M4 11h16M7 15h10M4 19h16"/></svg>
+    Class Examples · {{ class_row.name }}
+  </div>
+  <a class="btn btn-ghost" href="{{ url_for('admin_classes') }}">Back</a>
+</div>
+
+<div style="display:grid;grid-template-columns:1.4fr .7fr;gap:1.25rem;align-items:start;">
+  <div class="card">
+    <div class="card-body">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:.75rem;margin-bottom:.6rem;flex-wrap:wrap;">
+        <strong id="captureTitle">Add example</strong>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;">
+          <button type="button" class="btn btn-ghost btn-sm" id="resetCaptureBtn">New example</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="cancelEditBtn" style="display:none;">Cancel edit</button>
+        </div>
+      </div>
+
+      {% if images %}
+      <div class="form-group" style="margin-bottom:.75rem;">
+        <label class="form-label">Capture source</label>
+        <select id="captureModeSelect" class="form-control">
+          <option value="basemap">Basemap</option>
+          <option value="image">Uploaded image</option>
+        </select>
+      </div>
+      {% endif %}
+
+      <div id="captureImagePanel" class="capture-panel d-none">
+        <div style="display:grid;grid-template-columns:1.15fr .85fr;gap:.75rem;align-items:end;">
+          <div class="form-group">
+            <label class="form-label">Image</label>
+            <select id="imageSelect" class="form-control">
+              {% for img in images %}
+              <option value="{{ img.id }}">{{ img.original_filename }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Bands</label>
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:.35rem;">
+              <input id="band1" type="number" class="form-control" value="1" min="1">
+              <input id="band2" type="number" class="form-control" value="2" min="1">
+              <input id="band3" type="number" class="form-control" value="3" min="1">
+            </div>
+          </div>
+        </div>
+        <p class="text-muted" style="margin:.75rem 0 1rem;">Drag a square on the preview. After release, the tool saves an excerpt.</p>
+        <div id="previewWrap" class="example-preview-wrap">
+          <img id="previewImage" alt="Preview">
+          <div id="selectionBox" class="selection-box d-none"></div>
+        </div>
+      </div>
+
+      <div id="captureBasemapPanel" class="capture-panel">
+        {% if not images %}
+        <div class="text-muted" style="margin-bottom:.6rem;">No uploaded images are available, so this class uses the basemap capture workflow.</div>
+        {% endif %}
+        <div style="display:grid;grid-template-columns:1.15fr .85fr;gap:.75rem;align-items:end;">
+          <div class="form-group">
+            <label class="form-label">Basemap</label>
+            <select id="basemapSelect" class="form-control">
+              <option value="esri">Esri World Imagery</option>
+              <option value="esri_clarity">Esri Clarity</option>
+              <option value="osm">OpenStreetMap</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Selection</label>
+            <div class="text-muted" style="font-size:.82rem;">Use the map mode button next to zoom controls to switch between Pan and Add example.</div>
+          </div>
+        </div>
+        <div id="basemapWrap" class="example-preview-wrap">
+          <div id="basemapCaptureMap"></div>
+          <div id="basemapSelectionBox" class="selection-box d-none"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-body">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem;">
+        <strong>Saved examples</strong>
+        <span id="exampleCount" class="badge badge-available">0 / {{ max_examples }}</span>
+      </div>
+      <div id="exampleList" style="display:grid;gap:.7rem;"></div>
+    </div>
+  </div>
+</div>
+
+<style>
+.capture-panel{display:block;}
+.capture-panel.d-none{display:none;}
+.example-preview-wrap {
+  position:relative;
+  width:100%;
+ height:420px;
+ min-height:420px;
+ background:#0f172a;
+ border-radius:14px;
+ overflow:hidden;
+ display:flex;
+ flex-direction:column;
+}
+.example-preview-wrap img {
+ width:100%;
+ height:100%;
+ display:block;
+ object-fit:contain;
+ user-select:none;
+ -webkit-user-drag:none;
+}
+#basemapCaptureMap {
+ flex:1;
+ width:100%;
+ height:100%;
+ min-height:420px;
+ background:#0f172a;
+}
+.leaflet-container {
+ width:100%;
+ height:100%;
+ background:#0f172a;
+}
+#basemapCaptureMap.mode-pan,
+#basemapCaptureMap.mode-pan .leaflet-container{cursor:grab;}
+#basemapCaptureMap.mode-pan.mode-drawing,
+#basemapCaptureMap.mode-pan .leaflet-container.leaflet-dragging{cursor:grabbing;}
+#basemapCaptureMap.mode-add,
+#basemapCaptureMap.mode-add .leaflet-container{cursor:crosshair;}
+#basemapCaptureMap.mode-add.mode-drawing,
+#basemapCaptureMap.mode-add.mode-drawing .leaflet-container{cursor:crosshair;}
+.selection-box {
+  position:absolute;
+  border:2px solid #38bdf8;
+  background:rgba(56,189,248,.16);
+  pointer-events:none;
+  z-index:600;
+}
+.selection-box.d-none{
+  display:none;
+}
+.basemap-mode-control{
+  margin-left:44px;
+}
+.basemap-mode-control.leaflet-bar{
+  border-color:rgba(122,191,220,.18)!important;
+  box-shadow:none!important;
+}
+.basemap-mode-control a{
+  width:30px !important;
+  height:30px !important;
+  min-width:30px;
+  min-height:30px;
+  display:flex !important;
+  align-items:center;
+  justify-content:center;
+  padding:0 !important;
+  line-height:1 !important;
+  text-decoration:none;
+  background:rgba(8,23,46,.92)!important;
+  color:var(--ice-200)!important;
+  border-bottom:1px solid rgba(122,191,220,.18)!important;
+}
+.basemap-mode-control a svg{
+  width:15px;
+  height:15px;
+}
+.basemap-mode-control a:hover{
+  background:rgba(23,53,96,.92)!important;
+}
+.basemap-mode-control a.active{
+  background:rgba(23,53,96,.92)!important;
+  color:#fff!important;
+}
+.basemap-mode-control a:last-child{
+  border-bottom:none!important;
+}
+.example-card img {
+  width:100%;
+  height:140px;
+  object-fit:cover;
+  border-radius:8px;
+  background:#f3f4f6;
+}
+</style>
+
+<script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+<script>
+(() => {
+  const classId = {{ class_row.id }};
+  const className = {{ class_row.name|tojson }};
+  const maxExamples = {{ max_examples }};
+  const imageSelect = document.getElementById('imageSelect');
+  const previewImage = document.getElementById('previewImage');
+  const selectionBox = document.getElementById('selectionBox');
+  const basemapSelectionBox = document.getElementById('basemapSelectionBox');
+  const basemapCaptureMap = document.getElementById('basemapCaptureMap');
+  const basemapWrap = document.getElementById('basemapWrap');
+  const basemapSelect = document.getElementById('basemapSelect');
+  const captureModeSelect = document.getElementById('captureModeSelect');
+  const captureImagePanel = document.getElementById('captureImagePanel');
+  const captureBasemapPanel = document.getElementById('captureBasemapPanel');
+  const exampleList = document.getElementById('exampleList');
+  const exampleCount = document.getElementById('exampleCount');
+  const captureTitle = document.getElementById('captureTitle');
+  const resetCaptureBtn = document.getElementById('resetCaptureBtn');
+  const cancelEditBtn = document.getElementById('cancelEditBtn');
+  const bandInputs = [document.getElementById('band1'), document.getElementById('band2'), document.getElementById('band3')];
+
+  const hasUploadedImages = !!(imageSelect && previewImage);
+  const hasBasemapControls = !!(basemapSelect && basemapCaptureMap && basemapSelectionBox && basemapWrap);
+  const hasImageBands = bandInputs.every(Boolean);
+
+  let drag = null;
+  let lastSelection = null;
+  let exampleTotal = 0;
+  let editingExampleId = null;
+  let captureMode = hasUploadedImages && captureModeSelect ? captureModeSelect.value : 'basemap';
+  let basemapMap = null;
+  let basemapLayer = null;
+  let basemapInitialized = false;
+  let basemapInitQueued = false;
+  let basemapSelecting = false;
+  let basemapDrawMode = false;
+  let basemapPanControlEl = null;
+  let basemapAddControlEl = null;
+
+  function bands() {
+    if (!hasImageBands) return [1, 2, 3];
+    return bandInputs.map(x => parseInt(x.value || '1', 10));
+  }
+
+  function setCaptureMode(mode) {
+    captureMode = mode;
+    if (captureModeSelect) {
+      captureModeSelect.value = mode;
+    }
+    if (captureImagePanel) {
+      captureImagePanel.classList.toggle('d-none', mode !== 'image');
+    }
+    if (captureBasemapPanel) {
+      captureBasemapPanel.classList.toggle('d-none', mode !== 'basemap');
+    }
+    if (mode === 'image' && hasUploadedImages) {
+      refreshPreview();
+    } else if (mode === 'basemap' && hasBasemapControls) {
+      ensureBasemapReady();
+    }
+  }
+
+  function ensureBasemapReady() {
+    if (basemapInitialized) return;
+    if (window.L) {
+      initBasemap();
+      return;
+    }
+    if (basemapInitQueued) return;
+    basemapInitQueued = true;
+    const tryInit = () => {
+      basemapInitQueued = false;
+      if (window.L) initBasemap();
+    };
+    if (document.readyState === 'complete') {
+      setTimeout(tryInit, 0);
+      return;
+    }
+    window.addEventListener('load', tryInit, { once: true });
+  }
+
+  function refreshPreview() {
+    if (!hasUploadedImages || !hasImageBands) return;
+    const id = imageSelect.value;
+    if (!id) return;
+    previewImage.src = `/api/image/${id}/preview?bands=${bands().join(',')}&_=${Date.now()}`;
+  }
+
+  function getImageViewport() {
+    const rect = previewImage.getBoundingClientRect();
+    const naturalWidth = previewImage.naturalWidth || 1;
+    const naturalHeight = previewImage.naturalHeight || 1;
+    const scale = Math.min(rect.width / naturalWidth, rect.height / naturalHeight);
+    const renderedWidth = naturalWidth * scale;
+    const renderedHeight = naturalHeight * scale;
+    const offsetX = (rect.width - renderedWidth) / 2;
+    const offsetY = (rect.height - renderedHeight) / 2;
+    return { rect, scale, renderedWidth, renderedHeight, offsetX, offsetY };
+  }
+
+  function pointToNatural(evt) {
+    const view = getImageViewport();
+    const localX = evt.clientX - view.rect.left - view.offsetX;
+    const localY = evt.clientY - view.rect.top - view.offsetY;
+    const clampedX = Math.max(0, Math.min(view.renderedWidth, localX));
+    const clampedY = Math.max(0, Math.min(view.renderedHeight, localY));
+    return {
+      x: Math.max(0, Math.min(previewImage.naturalWidth, clampedX / view.scale)),
+      y: Math.max(0, Math.min(previewImage.naturalHeight, clampedY / view.scale))
+    };
+  }
+
+  function pointInsideRenderedImage(evt) {
+    const view = getImageViewport();
+    const x = evt.clientX - view.rect.left;
+    const y = evt.clientY - view.rect.top;
+    return (
+      x >= view.offsetX &&
+      y >= view.offsetY &&
+      x <= view.offsetX + view.renderedWidth &&
+      y <= view.offsetY + view.renderedHeight
+    );
+  }
+
+  function drawSelection(sel) {
+    if (!sel) return;
+    const activeBox = captureMode === 'basemap' ? basemapSelectionBox : selectionBox;
+    if (!activeBox) return;
+    if (captureMode === 'basemap') {
+      activeBox.classList.remove('d-none');
+      activeBox.style.left = `${sel.x}px`;
+      activeBox.style.top = `${sel.y}px`;
+      activeBox.style.width = `${sel.size}px`;
+      activeBox.style.height = `${sel.size}px`;
+      return;
+    }
+
+    const view = getImageViewport();
+    activeBox.classList.remove('d-none');
+    activeBox.style.left = `${view.offsetX + (sel.x * view.scale)}px`;
+    activeBox.style.top = `${view.offsetY + (sel.y * view.scale)}px`;
+    activeBox.style.width = `${sel.size * view.scale}px`;
+    activeBox.style.height = `${sel.size * view.scale}px`;
+  }
+
+  function clearSelection() {
+    if (selectionBox) {
+      selectionBox.classList.add('d-none');
+      selectionBox.style.width = '0px';
+      selectionBox.style.height = '0px';
+    }
+    if (basemapSelectionBox) {
+      basemapSelectionBox.classList.add('d-none');
+      basemapSelectionBox.style.width = '0px';
+      basemapSelectionBox.style.height = '0px';
+    }
+    lastSelection = null;
+  }
+
+  function resetCaptureMode() {
+    editingExampleId = null;
+    if (captureTitle) captureTitle.textContent = 'Add example';
+    if (cancelEditBtn) cancelEditBtn.style.display = 'none';
+    clearSelection();
+  }
+
+  function startEditingExample(item) {
+    editingExampleId = item.id;
+    if (captureTitle) captureTitle.textContent = 'Edit example';
+    if (cancelEditBtn) cancelEditBtn.style.display = 'inline-block';
+
+    if (item.source_type === 'basemap' || !item.image_id) {
+      setCaptureMode('basemap');
+    } else {
+      setCaptureMode('image');
+      if (imageSelect) {
+        imageSelect.value = item.image_id;
+      }
+      const storedBands = Array.isArray(item.bands) ? item.bands : [1, 2, 3];
+      if (bandInputs[0]) bandInputs[0].value = storedBands[0] || 1;
+      if (bandInputs[1]) bandInputs[1].value = storedBands[1] || 2;
+      if (bandInputs[2]) bandInputs[2].value = storedBands[2] || 3;
+      refreshPreview();
+    }
+    clearSelection();
+  }
+
+  function normalizeSquare(start, current) {
+    const dx = current.x - start.x;
+    const dy = current.y - start.y;
+    const size = Math.floor(Math.max(Math.abs(dx), Math.abs(dy)));
+    const x = Math.floor(dx >= 0 ? start.x : start.x - size);
+    const y = Math.floor(dy >= 0 ? start.y : start.y - size);
+    return { x, y, size };
+  }
+
+  function updateBasemapCursorState() {
+    if (!basemapCaptureMap) return;
+    basemapCaptureMap.classList.toggle('mode-pan', !basemapDrawMode);
+    basemapCaptureMap.classList.toggle('mode-add', basemapDrawMode);
+    basemapCaptureMap.classList.toggle('mode-drawing', basemapSelecting);
+  }
+
+  function setBasemapDrawMode(enabled) {
+    basemapDrawMode = !!enabled;
+    if (basemapPanControlEl) basemapPanControlEl.classList.toggle('active', !basemapDrawMode);
+    if (basemapAddControlEl) basemapAddControlEl.classList.toggle('active', basemapDrawMode);
+    if (basemapMap) {
+      if (basemapDrawMode) {
+        basemapMap.dragging.disable();
+      } else {
+        basemapMap.dragging.enable();
+      }
+    }
+    if (!basemapDrawMode && basemapSelecting) {
+      basemapSelecting = false;
+      drag = null;
+      clearSelection();
+    }
+    updateBasemapCursorState();
+  }
+
+  function initBasemap() {
+    if (!hasBasemapControls || basemapInitialized) return;
+    basemapInitialized = true;
+    basemapMap = L.map(basemapCaptureMap, { zoomControl: true, attributionControl: true, preferCanvas: true });
+    basemapMap.setView([72, 90], 5);
+    basemapMap.whenReady(() => {
+      requestAnimationFrame(() => {
+        basemapMap.invalidateSize();
+        basemapMap.setView([72, 90], 5);
+      });
+      setTimeout(() => {
+        basemapMap.invalidateSize();
+        basemapMap.setView([72, 90], 5);
+      }, 50);
+      setTimeout(() => {
+        basemapMap.invalidateSize();
+      }, 250);
+      setTimeout(() => {
+        basemapMap.invalidateSize();
+      }, 600);
+    });
+
+    window.addEventListener('resize', () => basemapMap.invalidateSize());
+
+    basemapLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+      attribution: '© Esri',
+      maxZoom: 23,
+    }).addTo(basemapMap);
+
+    const ModeControl = L.Control.extend({
+      options: { position: 'topleft' },
+      onAdd() {
+        const container = L.DomUtil.create('div', 'leaflet-bar basemap-mode-control');
+        basemapPanControlEl = L.DomUtil.create('a', 'tool-btn', container);
+        basemapPanControlEl.href = '#';
+        basemapPanControlEl.role = 'button';
+        basemapPanControlEl.title = 'Pan mode';
+        basemapPanControlEl.innerHTML = '<svg width="15" height="15" fill="currentColor" viewBox="0 0 24 24"><path d="M4 0l16 12-8 2-5 9z" opacity=".9"/></svg>';
+
+        basemapAddControlEl = L.DomUtil.create('a', 'tool-btn', container);
+        basemapAddControlEl.href = '#';
+        basemapAddControlEl.role = 'button';
+        basemapAddControlEl.title = 'Add example mode';
+        basemapAddControlEl.innerHTML = '<svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="1"/></svg>';
+
+        L.DomEvent.disableClickPropagation(container);
+        L.DomEvent.on(basemapPanControlEl, 'click', (evt) => {
+          L.DomEvent.preventDefault(evt);
+          setBasemapDrawMode(false);
+        });
+        L.DomEvent.on(basemapAddControlEl, 'click', (evt) => {
+          L.DomEvent.preventDefault(evt);
+          setBasemapDrawMode(true);
+        });
+        return container;
+      },
+    });
+    basemapMap.addControl(new ModeControl());
+    setBasemapDrawMode(false);
+    basemapMap.on('zoomstart', () => {
+      if (!lastSelection && !basemapSelecting) return;
+      drag = null;
+      basemapSelecting = false;
+      clearSelection();
+      updateBasemapCursorState();
+    });
+
+    async function finishBasemapSelection() {
+      if (!drag) return;
+      drag = null;
+      basemapSelecting = false;
+      updateBasemapCursorState();
+      if (!basemapDrawMode) basemapMap.dragging.enable();
+      if (!lastSelection || lastSelection.size < 16) {
+        clearSelection();
+        return;
+      }
+      const result = await saveSelection();
+      if (result === 'saved' || result === 'cancelled') {
+        clearSelection();
+      }
+    }
+
+    basemapWrap.addEventListener('mousedown', (evt) => {
+      if (captureMode !== 'basemap') return;
+      if (!basemapDrawMode) return;
+      evt.preventDefault();
+      evt.stopPropagation();
+      const rect = basemapWrap.getBoundingClientRect();
+      basemapSelecting = true;
+      drag = { start: { x: evt.clientX - rect.left, y: evt.clientY - rect.top } };
+      updateBasemapCursorState();
+    });
+
+    basemapWrap.addEventListener('mousemove', (evt) => {
+      if (!drag || captureMode !== 'basemap' || !basemapSelecting) return;
+      evt.preventDefault();
+      const rect = basemapWrap.getBoundingClientRect();
+      const current = { x: evt.clientX - rect.left, y: evt.clientY - rect.top };
+      lastSelection = normalizeSquare(drag.start, current);
+      drawSelection(lastSelection);
+    });
+
+    basemapWrap.addEventListener('mouseup', async () => {
+      await finishBasemapSelection();
+    });
+
+    basemapWrap.addEventListener('mouseleave', () => {
+      if (!drag) return;
+      drag = null;
+      basemapSelecting = false;
+      updateBasemapCursorState();
+      if (!basemapDrawMode) basemapMap.dragging.enable();
+      clearSelection();
+    });
+
+    window.addEventListener('mouseup', async () => {
+      await finishBasemapSelection();
+    });
+  }
+
+  async function loadExamples() {
+    const res = await fetch(`/api/classes/${classId}/examples`);
+    const data = await res.json();
+    exampleTotal = Array.isArray(data) ? data.length : 0;
+    exampleCount.textContent = `${exampleTotal} / ${maxExamples}`;
+
+    exampleList.innerHTML = '';
+    if (!exampleTotal) {
+      exampleList.innerHTML = '<div class="text-muted">No examples saved yet.</div>';
+      return;
+    }
+
+    data.forEach(item => {
+      const el = document.createElement('div');
+      el.className = 'example-card card';
+      const sourceLabel = item.source_type === 'basemap' ? 'Basemap capture' : (item.image_name || 'Example');
+      el.innerHTML = `
+        <div class="card-body" style="padding:.8rem;">
+          <img src="${item.image_url}" alt="">
+          <div class="text-muted" style="font-size:.8rem;margin-top:.45rem;">${sourceLabel}</div>
+          <div style="display:flex;gap:.4rem;margin-top:.45rem;flex-wrap:wrap;">
+            <button class="btn btn-ghost btn-sm" data-edit-id="${item.id}" data-image-id="${item.image_id || ''}" data-bands='${JSON.stringify(item.bands || [1,2,3])}' data-source-type="${item.source_type || 'image'}">Edit</button>
+            <button class="btn btn-danger btn-sm" data-delete-id="${item.id}">Delete</button>
+          </div>
+        </div>
+      `;
+      exampleList.appendChild(el);
+    });
+  }
+
+  async function saveSelection() {
+    if (!lastSelection) return 'noop';
+    if (!editingExampleId && exampleTotal >= maxExamples) {
+      alert(`Maximum of ${maxExamples} examples reached for this class.`);
+      clearSelection();
+      return 'maxed';
+    }
+    if (!confirm(`Accept this example for "${className}"?`)) {
+      clearSelection();
+      return 'cancelled';
+    }
+
+    const payload = {
+      bands: bands(),
+      crop: lastSelection,
+      source: captureMode === 'basemap' ? 'basemap' : 'image'
+    };
+    if (editingExampleId) {
+      payload.example_id = editingExampleId;
+    }
+
+    if (captureMode === 'basemap') {
+      if (!window.html2canvas) {
+        alert('Basemap capture is unavailable right now.');
+        return 'failed';
+      }
+      const canvas = await window.html2canvas(basemapCaptureMap, { useCORS: true, backgroundColor: '#fff', scale: 2 });
+      const renderW = Math.max(1, basemapCaptureMap.clientWidth);
+      const renderH = Math.max(1, basemapCaptureMap.clientHeight);
+      const scaleX = canvas.width / renderW;
+      const scaleY = canvas.height / renderH;
+      const cropX = Math.max(0, Math.floor(lastSelection.x * scaleX));
+      const cropY = Math.max(0, Math.floor(lastSelection.y * scaleY));
+      const cropSize = Math.max(
+        1,
+        Math.min(
+          Math.floor(lastSelection.size * Math.min(scaleX, scaleY)),
+          canvas.width - cropX,
+          canvas.height - cropY
+        )
+      );
+      const cropCanvas = document.createElement('canvas');
+      cropCanvas.width = cropSize;
+      cropCanvas.height = cropSize;
+      const ctx = cropCanvas.getContext('2d');
+      ctx.drawImage(canvas, cropX, cropY, cropSize, cropSize, 0, 0, cropSize, cropSize);
+      payload.image_data = cropCanvas.toDataURL('image/png');
+    } else {
+      payload.image_id = parseInt(imageSelect.value, 10);
+    }
+
+    const res = await fetch(`/api/classes/${classId}/examples`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      alert(data.error || 'Failed to save example');
+      clearSelection();
+      return 'failed';
+    }
+
+    clearSelection();
+    resetCaptureMode();
+    await loadExamples();
+    return 'saved';
+  }
+
+  if (hasUploadedImages) {
+    previewImage.addEventListener('mousedown', (evt) => {
+      if (captureMode !== 'image') return;
+      if (!previewImage.naturalWidth) return;
+      if (!pointInsideRenderedImage(evt)) return;
+      drag = { start: pointToNatural(evt) };
+    });
+
+    window.addEventListener('mousemove', (evt) => {
+      if (!drag || captureMode !== 'image') return;
+      const current = pointToNatural(evt);
+      lastSelection = normalizeSquare(drag.start, current);
+      drawSelection(lastSelection);
+    });
+
+    window.addEventListener('mouseup', async () => {
+      if (!drag || captureMode !== 'image') return;
+      drag = null;
+      if (!lastSelection || lastSelection.size < 16) {
+        clearSelection();
+        return;
+      }
+      await saveSelection();
+    });
+
+    imageSelect.addEventListener('change', refreshPreview);
+    bandInputs.forEach(input => input.addEventListener('change', refreshPreview));
+    if (captureMode === 'image') {
+      refreshPreview();
+    }
+  }
+
+  if (captureModeSelect) {
+    captureModeSelect.addEventListener('change', (evt) => setCaptureMode(evt.target.value));
+  }
+  if (basemapSelect) {
+    basemapSelect.addEventListener('change', () => {
+      if (!basemapMap) return;
+      const selected = basemapSelect.value;
+      if (selected === 'esri') {
+        basemapLayer?.setUrl('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}');
+      } else if (selected === 'esri_clarity') {
+        basemapLayer?.setUrl('https://clarity.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}');
+      } else {
+        basemapLayer?.setUrl('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png');
+      }
+    });
+  }
+  exampleList.addEventListener('click', async (evt) => {
+    const editBtn = evt.target.closest('[data-edit-id]');
+    if (editBtn) {
+      const item = {
+        id: editBtn.dataset.editId,
+        image_id: editBtn.dataset.imageId,
+        bands: JSON.parse(editBtn.dataset.bands || '[]'),
+        source_type: editBtn.dataset.sourceType || 'image'
+      };
+      startEditingExample(item);
+      return;
+    }
+
+    const deleteBtn = evt.target.closest('[data-delete-id]');
+    if (!deleteBtn) return;
+    if (!confirm('Delete this example?')) return;
+
+    const res = await fetch(`/api/class-examples/${deleteBtn.dataset.deleteId}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (!res.ok) {
+      alert(data.error || 'Delete failed');
+      return;
+    }
+    resetCaptureMode();
+    await loadExamples();
+  });
+
+  resetCaptureBtn.addEventListener('click', () => resetCaptureMode());
+  cancelEditBtn.addEventListener('click', () => resetCaptureMode());
+
+  setCaptureMode(captureMode);
+  loadExamples();
+})();
+</script>
+{% endblock %}

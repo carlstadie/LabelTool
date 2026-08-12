@@ -1,0 +1,174 @@
+{% extends "admin_base.html" %}
+{% block title %}Free Label Grid · {{ cfg.app_name }}{% endblock %}
+{% block head %}
+<style>
+  #free-grid-map{width:100%;height:520px;border-radius:0 0 var(--r-lg) var(--r-lg);overflow:hidden;}
+</style>
+{% endblock %}
+{% block content %}
+<div class="section-header">
+  <div class="section-title">Free Label Grid</div>
+</div>
+
+<div style="display:grid;grid-template-columns:360px 1fr;gap:1.5rem;align-items:start;">
+  <div class="card">
+    <div class="card-header"><span style="font-weight:600;">Upload Guide Grid</span></div>
+    <div class="card-body">
+      <div class="alert alert-info" style="font-size:.8rem;margin-bottom:1rem;">
+        Upload a polygon layer in any CRS. Choose an ID column to use for cell labels, or leave it blank and generated IDs will be used.
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Grid Layer</label>
+        <input type="file" id="grid-file" class="form-control" accept=".gpkg,.geojson,.json,.zip,.shp">
+      </div>
+
+      <div id="grid-inspect" style="display:none;border:1px solid var(--gray-200);border-radius:var(--radius);padding:.85rem;margin-bottom:1rem;background:var(--gray-50);">
+        <div style="font-size:.75rem;font-family:var(--f-mono);color:var(--tx-3);margin-bottom:.35rem;">INSPECTION</div>
+        <div id="grid-inspect-summary" style="font-size:.84rem;color:var(--navy-700);"></div>
+        <div class="form-group" style="margin-top:.85rem;margin-bottom:0;">
+          <label class="form-label">ID Column</label>
+          <select id="grid-id-column" class="form-control">
+            <option value="">Generate cell IDs automatically</option>
+          </select>
+        </div>
+      </div>
+
+      <form method="POST" action="/admin/free-label/upload" enctype="multipart/form-data" id="grid-upload-form">
+        <input type="file" name="grid" id="grid-file-submit" style="display:none;">
+        <input type="hidden" name="id_column" id="grid-id-column-submit">
+        <button type="button" class="btn btn-primary" id="inspect-btn" onclick="inspectGrid()">Inspect Grid</button>
+        <button type="submit" class="btn btn-primary" id="upload-btn" disabled>Load Grid</button>
+      </form>
+
+      {% if grid_meta.has_grid %}
+      <hr style="border:none;border-top:1px solid var(--gray-200);margin:1rem 0;">
+      <div style="font-size:.78rem;color:var(--tx-3);display:grid;gap:.35rem;">
+        <div><strong style="color:var(--navy-700);">Current grid:</strong> {{ grid_meta.name }}</div>
+        <div><strong style="color:var(--navy-700);">Uploaded file:</strong> {{ grid_meta.uploaded_filename or '—' }}</div>
+        <div><strong style="color:var(--navy-700);">Source CRS:</strong> {{ grid_meta.source_crs or 'Unknown' }}</div>
+        <div><strong style="color:var(--navy-700);">ID column:</strong> {{ grid_meta.id_column or 'Generated' }}</div>
+        <div><strong style="color:var(--navy-700);">Cells:</strong> {{ grid_progress.total_cells }}</div>
+        <div><strong style="color:var(--navy-700);">Visited:</strong> {{ grid_progress.visited_cells }}</div>
+        <div><strong style="color:var(--navy-700);">Remaining:</strong> {{ grid_progress.remaining_cells }}</div>
+      </div>
+      <form method="POST" action="/admin/free-label/clear" style="margin-top:1rem;" onsubmit="return confirm('Clear the current free-label grid and all visited-state progress?')">
+        <button type="submit" class="btn btn-danger btn-sm">Clear Grid</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <span style="font-weight:600;">Coverage Overview</span>
+      <span id="grid-map-counts" style="margin-left:auto;font-size:.78rem;color:var(--tx-3);">Loading…</span>
+    </div>
+    <div id="free-grid-map"></div>
+    <div style="padding:.75rem 1rem;font-size:.78rem;color:var(--gray-500);display:flex;gap:1rem;">
+      <span>⬜ Unvisited</span>
+      <span>🟦 Visited</span>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let freeGridMap;
+let freeGridLayer;
+let inspectedFile = null;
+
+function cloneFileToForm() {
+  const source = document.getElementById('grid-file');
+  const target = document.getElementById('grid-file-submit');
+  const transfer = new DataTransfer();
+  if (source.files && source.files[0]) transfer.items.add(source.files[0]);
+  target.files = transfer.files;
+}
+
+async function inspectGrid() {
+  const input = document.getElementById('grid-file');
+  const file = input.files && input.files[0];
+  if (!file) return;
+
+  const btn = document.getElementById('inspect-btn');
+  btn.disabled = true;
+  btn.textContent = 'Inspecting…';
+
+  const fd = new FormData();
+  fd.append('grid', file);
+
+  try {
+    const resp = await fetch('/admin/free-label/inspect', { method: 'POST', body: fd });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || 'Inspection failed');
+
+    inspectedFile = file;
+    cloneFileToForm();
+
+    const wrap = document.getElementById('grid-inspect');
+    const summary = document.getElementById('grid-inspect-summary');
+    const select = document.getElementById('grid-id-column');
+    wrap.style.display = 'block';
+    summary.textContent = `${data.filename} · ${data.feature_count} polygons · ${data.source_crs || 'Unknown CRS'}`;
+    select.innerHTML = '<option value="">Generate cell IDs automatically</option>' +
+      (data.columns || []).map(col => `<option value="${col}">${col}</option>`).join('');
+    document.getElementById('upload-btn').disabled = false;
+  } catch (err) {
+    alert(err.message || 'Inspection failed');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Inspect Grid';
+  }
+}
+
+function initFreeGridMap() {
+  if (freeGridMap) return;
+  freeGridMap = L.map('free-grid-map', { scrollWheelZoom: true }).setView([72, 90], 3);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap', maxZoom: 19, opacity: 0.6
+  }).addTo(freeGridMap);
+  freeGridLayer = L.geoJSON(null, {
+    style: feature => feature.properties.visited
+      ? { color: '#2563eb', weight: 1.2, fillColor: '#3b82f6', fillOpacity: 0.28 }
+      : { color: '#0f172a', weight: 1, fillColor: '#ffffff', fillOpacity: 0.06, dashArray: '4 4' },
+    onEachFeature: (feature, layer) => {
+      const props = feature.properties || {};
+      layer.bindPopup(`<strong>${props.cell_label || 'Cell'}</strong><br>Status: ${props.visited ? 'Visited' : 'Open'}${props.visited_by ? `<br>By: ${props.visited_by}` : ''}`);
+    }
+  }).addTo(freeGridMap);
+  setTimeout(() => freeGridMap.invalidateSize(), 50);
+}
+
+async function loadFreeGridMap() {
+  initFreeGridMap();
+  const counts = document.getElementById('grid-map-counts');
+  try {
+    const resp = await fetch('/api/free-grid');
+    const data = await resp.json();
+    freeGridLayer.clearLayers();
+    if (data.features && data.features.length) {
+      freeGridLayer.addData(data);
+      const bounds = freeGridLayer.getBounds();
+      if (bounds.isValid()) freeGridMap.fitBounds(bounds, { padding: [20, 20] });
+    }
+    const progress = data.progress || {};
+    counts.textContent = `${progress.visited_cells || 0} visited · ${progress.remaining_cells || 0} remaining · ${progress.total_cells || 0} total`;
+  } catch (err) {
+    counts.textContent = 'Overview failed to load';
+  }
+}
+
+document.getElementById('grid-upload-form')?.addEventListener('submit', event => {
+  if (!inspectedFile) {
+    event.preventDefault();
+    return;
+  }
+  cloneFileToForm();
+  document.getElementById('grid-id-column-submit').value = document.getElementById('grid-id-column').value;
+});
+
+document.addEventListener('DOMContentLoaded', loadFreeGridMap);
+</script>
+{% endblock %}

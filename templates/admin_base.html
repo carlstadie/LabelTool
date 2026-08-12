@@ -55,6 +55,10 @@
         <svg class="sidebar-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
         Label Classes
       </a>
+      <a href="/admin/free-label" class="sidebar-link {% if '/free-label' in request.path %}active{% endif %}">
+        <svg class="sidebar-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 17l9 4 9-4"/><path d="M3 12l9 4 9-4"/></svg>
+        Free Label Grid
+      </a>
 
       <div class="sidebar-section">Export</div>
       <a href="/admin/export" class="sidebar-link {% if '/export' in request.path %}active{% endif %}">

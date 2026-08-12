@@ -38,9 +38,10 @@
           <input type="checkbox" name="active" id="form-active" checked style="width:auto;">
           <label for="form-active" class="form-label" style="margin:0;">Active (visible to workers)</label>
         </div>
-        <div style="display:flex;gap:.5rem;">
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;">
           <button type="submit" class="btn btn-primary">Save Class</button>
           <button type="button" class="btn btn-ghost" onclick="resetForm()">Reset</button>
+          <button type="button" class="btn btn-ghost" id="manage-examples-btn" onclick="openExamplesForCurrentClass()" disabled>Manage examples</button>
         </div>
       </form>
     </div>
@@ -71,7 +72,8 @@
           </td>
           <td class="text-muted" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ c.description or '—' }}</td>
           <td>
-            <div style="display:flex;gap:.35rem;">
+            <div style="display:flex;gap:.35rem;flex-wrap:wrap;">
+              <a class="btn btn-ghost btn-sm" href="{{ url_for('admin_class_examples', class_id=c.id) }}">Examples</a>
               <button class="btn btn-ghost btn-sm" onclick='editClass({{ c|tojson }})'>Edit</button>
               <form method="POST" style="display:inline;" onsubmit="return confirm('Delete class?')">
                 <input type="hidden" name="action" value="delete">
@@ -92,6 +94,8 @@
 </div>
 
 <script>
+const initialSelectedClass = {{ selected_class|tojson if selected_class else 'null' }};
+
 function editClass(c) {
   document.getElementById('form-action').value = 'update';
   document.getElementById('form-class-id').value = c.id;
@@ -101,13 +105,27 @@ function editClass(c) {
   document.getElementById('form-desc').value = c.description || '';
   document.getElementById('form-active').checked = c.active;
   document.getElementById('form-title').textContent = 'Edit Class';
+  document.getElementById('manage-examples-btn').disabled = !c.id;
   document.getElementById('class-form-card').scrollIntoView({behavior:'smooth'});
 }
 function resetForm() {
   document.getElementById('form-action').value = 'create';
   document.getElementById('form-class-id').value = '';
   document.getElementById('form-title').textContent = 'Add Class';
+  document.getElementById('manage-examples-btn').disabled = true;
   document.getElementById('class-form').reset();
+}
+function openExamplesForCurrentClass() {
+  const classId = document.getElementById('form-class-id').value;
+  if (!classId) {
+    alert('Save the class first, then open examples.');
+    return;
+  }
+  window.location.href = `/admin/classes/${classId}/examples`;
+}
+resetForm();
+if (initialSelectedClass) {
+  editClass(initialSelectedClass);
 }
 </script>
 {% endblock %}

@@ -22,6 +22,27 @@ except ImportError:
     HAS_PIL = False
 
 
+def stretch_to_uint8(arr: np.ndarray, stretch=(2, 98)) -> np.ndarray:
+    if arr.dtype == np.uint8 and stretch == (0.0, 100.0):
+        return np.transpose(arr[:3], (1, 2, 0))
+
+    rgb = []
+    for band in arr[:3]:
+        data = band.astype(np.float32)
+        valid = data[~np.isnan(data)]
+        if valid.size > 0:
+            lo, hi = np.percentile(valid, stretch)
+            rng = hi - lo if hi != lo else 1.0
+            data = (data - lo) / rng
+        data = np.clip(np.nan_to_num(data, nan=0.0), 0, 1)
+        rgb.append((data * 255).astype(np.uint8))
+
+    while len(rgb) < 3:
+        rgb.append(rgb[-1] if rgb else np.zeros(arr.shape[1:], np.uint8))
+
+    return np.stack(rgb[:3], axis=-1)
+
+
 def read_metadata(filepath: str) -> dict:
     """Extract full metadata from a GeoTIFF."""
     if not HAS_RASTERIO:
@@ -99,20 +120,13 @@ def render_preview(filepath: str, bands=(1, 2, 3),
             nodata = src.nodata
             if nodata is not None:
                 data = np.where(data == nodata, np.nan, data)
-
-            valid = data[~np.isnan(data)]
-            if valid.size > 0:
-                lo, hi = np.percentile(valid, stretch)
-                rng = hi - lo if hi != lo else 1.0
-                data = (data - lo) / rng
-            data = np.clip(np.nan_to_num(data, nan=0.0), 0, 1)
-            rgb.append((data * 255).astype(np.uint8))
+            rgb.append(data)
 
         # Pad to 3 bands if fewer selected
         while len(rgb) < 3:
-            rgb.append(rgb[-1] if rgb else np.zeros((out_h, out_w), np.uint8))
+            rgb.append(rgb[-1] if rgb else np.zeros((out_h, out_w), np.float32))
 
-        img_arr = np.stack(rgb[:3], axis=-1)
+        img_arr = stretch_to_uint8(np.stack(rgb[:3], axis=0), stretch=stretch)
         img = Image.fromarray(img_arr, "RGB")
 
         buf = io.BytesIO()
@@ -123,8 +137,10 @@ def render_preview(filepath: str, bands=(1, 2, 3),
 
 def save_preview(filepath: str, preview_dir: str, image_id: int,
                  bands=(1, 2, 3)) -> str:
-    """Render and save preview PNG; return relative path."""
+    """Render and save preview PNG; return absolute filesystem path."""
     png_bytes = render_preview(filepath, bands=bands)
-    out_path = Path(preview_dir) / f"{image_id}.png"
+    preview_root = Path(preview_dir)
+    preview_root.mkdir(parents=True, exist_ok=True)
+    out_path = preview_root / f"{image_id}.png"
     out_path.write_bytes(png_bytes)
-    return str(out_path)
+    return str(out_path.resolve())

@@ -77,6 +77,21 @@
     z-index:900;pointer-events:none;
   }
   .zoom-badge span{color:#fff;font-weight:600;}
+
+  .free-grid-panel{
+    position:absolute;left:10px;top:10px;width:280px;z-index:1000;
+    background:rgba(8,23,46,.95);border:1px solid rgba(122,191,220,.18);
+    border-radius:var(--r-md);box-shadow:var(--sh-lg);backdrop-filter:blur(14px);
+    padding:.8rem .9rem;color:var(--ice-100);
+  }
+  .free-grid-panel.hidden{display:none;}
+  .free-grid-title{font-size:.58rem;font-family:var(--f-mono);letter-spacing:.13em;text-transform:uppercase;color:rgba(122,191,220,.45);margin-bottom:.55rem;}
+  .free-grid-metric{display:flex;justify-content:space-between;gap:.8rem;font-size:.75rem;color:rgba(208,234,245,.78);margin-bottom:.28rem;}
+  .free-grid-metric strong{color:#fff;font-weight:600;}
+  .free-grid-selected{margin-top:.7rem;padding-top:.7rem;border-top:1px solid rgba(122,191,220,.1);font-size:.76rem;color:rgba(208,234,245,.78);}
+  .free-grid-note{font-size:.68rem;color:rgba(122,191,220,.48);line-height:1.5;margin-top:.4rem;}
+  .free-grid-actions{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin-top:.7rem;}
+  .free-grid-btn{width:100%;justify-content:center;}
 </style>
 {% endblock %}
 {% block body %}
@@ -108,6 +123,10 @@
     <button class="tool-btn" id="btn-polygon" onclick="setMode('polygon')" title="Polygon (P, right-click to close)">
       <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polygon points="12 2 22 9 18 21 6 21 2 9"/></svg>
       Polygon
+    </button>
+    <button class="tool-btn" id="btn-wand" onclick="setMode('wand')" title="Magic wand (W)">
+      <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 18 18 6"/><path d="m14 6 1-3 1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/><path d="m4 20 4-4"/></svg>
+      Wand
     </button>
     <button class="tool-btn" id="btn-delete" onclick="deleteSelected()" title="Delete selected (D)">
       <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/></svg>
@@ -150,6 +169,14 @@
         <div class="class-item" id="class-item-{{ c.id }}" onclick="selectClass({{ c.id }})" title="{{ c.description or c.name }}">
           <div class="class-swatch" style="background:{{ c.color }};"></div>
           <div class="class-name">{{ c.name }}</div>
+          <button
+            type="button"
+            class="class-example-help"
+            title="Show examples"
+            data-class-example-id="{{ c.id }}"
+            data-class-example-name="{{ c.name }}"
+            data-class-example-description="{{ c.description or '' }}"
+          >?</button>
           <div class="class-num-key">{{ c.number }}</div>
         </div>
         {% endfor %}
@@ -166,6 +193,25 @@
 
     <div style="position:relative;overflow:hidden;height:100%;min-height:0;">
       <div id="map"></div>
+
+      <div class="free-grid-panel {% if not grid_meta.has_grid %}hidden{% endif %}" id="free-grid-panel">
+        <div class="free-grid-title">Guide Grid</div>
+        <div class="free-grid-metric"><span>Visited</span><strong id="grid-visited-count">0</strong></div>
+        <div class="free-grid-metric"><span>Remaining</span><strong id="grid-remaining-count">0</strong></div>
+        <div class="free-grid-metric"><span>Total cells</span><strong id="grid-total-count">0</strong></div>
+        <div class="free-grid-selected">
+          <div><strong id="grid-selected-label">No cell selected</strong></div>
+          <div id="grid-selected-status" class="free-grid-note">Use cursor mode and click a grid cell to mark it visited.</div>
+        </div>
+        <div class="free-grid-actions">
+          <button class="tool-btn free-grid-btn" id="btn-grid-visit" onclick="markSelectedGridVisited()" disabled>
+            Mark Cell Visited
+          </button>
+          <button class="tool-btn free-grid-btn" id="btn-grid-zoom" onclick="zoomToFreeGrid()" disabled>
+            Zoom to Grid
+          </button>
+        </div>
+      </div>
 
       <div class="bm-panel hidden" id="bm-panel">
         <div class="bm-panel-hd">
@@ -226,9 +272,12 @@
 <script>
 const WORKER_NAME = {{ worker|tojson }};
 const CLASSES     = {{ classes|tojson }};
+const FREE_GRID_ENABLED = {{ grid_meta.has_grid|tojson }};
 let SESSION_IMAGE_ID = null;
 </script>
+{% include "_class_example_modal.html" %}
 {% endblock %}
 {% block scripts %}
+<script src="/static/js/wand.js"></script>
 <script src="/static/js/free_label.js"></script>
 {% endblock %}

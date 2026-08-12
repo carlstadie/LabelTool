@@ -6,6 +6,15 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+FREE_LABEL_GRID_CONFIG_KEYS = [
+    'free_grid_name',
+    'free_grid_id_column',
+    'free_grid_source_crs',
+    'free_grid_feature_count',
+    'free_grid_uploaded_at',
+    'free_grid_uploaded_filename',
+]
+
 BASE_DIR = Path(__file__).resolve().parent
 DATABASE = BASE_DIR / 'labeller.db'
 
@@ -79,6 +88,8 @@ def init_db():
         class_id      INTEGER REFERENCES classes(id),
         tile_size_m   REAL,
         basemap       TEXT,
+        source        TEXT DEFAULT 'manual',
+        sam_score     REAL,
         created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
@@ -91,12 +102,62 @@ def init_db():
         ended_at    TIMESTAMP,
         tile_size_m REAL DEFAULT 100
     );
+
+    CREATE TABLE IF NOT EXISTS free_label_cells (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        cell_key   TEXT NOT NULL UNIQUE,
+        cell_label TEXT NOT NULL,
+        geojson    TEXT NOT NULL,
+        visited    INTEGER DEFAULT 0,
+        visited_by TEXT,
+        visited_at TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS class_examples (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        class_id    INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+        image_id    INTEGER REFERENCES images(id) ON DELETE CASCADE,
+        example_path TEXT NOT NULL,
+        bands       TEXT,
+        source_type TEXT DEFAULT 'image',
+        created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
     """)
 
     # Backward-compatible migration for existing databases.
+    existing_examples = db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='class_examples'").fetchone()
+    if existing_examples:
+        cols = [r[1] for r in db.execute("PRAGMA table_info(class_examples)").fetchall()]
+        if "source_type" not in cols:
+            rows = db.execute("SELECT id, class_id, image_id, example_path, bands, created_at FROM class_examples").fetchall()
+            db.execute("DROP TABLE class_examples")
+            db.execute("""
+            CREATE TABLE class_examples (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                class_id    INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+                image_id    INTEGER REFERENCES images(id) ON DELETE CASCADE,
+                example_path TEXT NOT NULL,
+                bands       TEXT,
+                source_type TEXT DEFAULT 'image',
+                created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """)
+            for row in rows:
+                db.execute(
+                    """
+                    INSERT INTO class_examples (id, class_id, image_id, example_path, bands, source_type, created_at)
+                    VALUES (?, ?, ?, ?, ?, 'image', ?)
+                    """,
+                    (row["id"], row["class_id"], row["image_id"], row["example_path"], row["bands"], row["created_at"]),
+                )
+
     cols = [r[1] for r in db.execute("PRAGMA table_info(labels)").fetchall()]
     if "basemap" not in cols:
         db.execute("ALTER TABLE labels ADD COLUMN basemap TEXT")
+    if "source" not in cols:
+        db.execute("ALTER TABLE labels ADD COLUMN source TEXT DEFAULT 'manual'")
+    if "sam_score" not in cols:
+        db.execute("ALTER TABLE labels ADD COLUMN sam_score REAL")
 
     # Default config
     defaults = {
@@ -108,6 +169,9 @@ def init_db():
         'max_preview_px': '3000',
         'default_tile_size_m': '100',
         'contact_email': 'permafrost@awi.de',
+        'sam_cache_max_gb': '5.0',
+        'sam_use_gpu': '1',
+        'sam_gpu_index': '0',
     }
     for key, value in defaults.items():
         db.execute("INSERT OR IGNORE INTO config (key, value) VALUES (?, ?)", (key, value))
@@ -153,6 +217,123 @@ def set_config_bulk(data: dict):
         db.execute("INSERT OR REPLACE INTO config (key,value) VALUES (?,?)", (key, value))
     db.commit()
     db.close()
+
+
+def get_free_label_grid_meta():
+    cfg = get_config()
+    count_raw = cfg.get('free_grid_feature_count') or '0'
+    try:
+        feature_count = int(count_raw)
+    except (TypeError, ValueError):
+        feature_count = 0
+    return {
+        'name': cfg.get('free_grid_name', ''),
+        'id_column': cfg.get('free_grid_id_column', ''),
+        'source_crs': cfg.get('free_grid_source_crs', ''),
+        'feature_count': feature_count,
+        'uploaded_at': cfg.get('free_grid_uploaded_at', ''),
+        'uploaded_filename': cfg.get('free_grid_uploaded_filename', ''),
+        'has_grid': feature_count > 0,
+    }
+
+
+def clear_free_label_grid():
+    db = get_db()
+    db.execute("DELETE FROM free_label_cells")
+    for key in FREE_LABEL_GRID_CONFIG_KEYS:
+        db.execute("DELETE FROM config WHERE key=?", (key,))
+    db.commit()
+    db.close()
+
+
+def replace_free_label_grid(meta: dict, cells: list[dict]):
+    db = get_db()
+    db.execute("DELETE FROM free_label_cells")
+    for cell in cells:
+        db.execute(
+            """
+            INSERT INTO free_label_cells (cell_key, cell_label, geojson, visited, visited_by, visited_at)
+            VALUES (?, ?, ?, 0, NULL, NULL)
+            """,
+            (cell['cell_key'], cell['cell_label'], cell['geojson'])
+        )
+
+    for key in FREE_LABEL_GRID_CONFIG_KEYS:
+        db.execute("DELETE FROM config WHERE key=?", (key,))
+
+    cfg_updates = {
+        'free_grid_name': meta.get('name', ''),
+        'free_grid_id_column': meta.get('id_column', ''),
+        'free_grid_source_crs': meta.get('source_crs', ''),
+        'free_grid_feature_count': str(meta.get('feature_count', len(cells))),
+        'free_grid_uploaded_at': meta.get('uploaded_at', datetime.utcnow().isoformat(timespec='seconds')),
+        'free_grid_uploaded_filename': meta.get('uploaded_filename', ''),
+    }
+    for key, value in cfg_updates.items():
+        db.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", (key, value))
+
+    db.commit()
+    db.close()
+
+
+def get_free_label_cells():
+    db = get_db()
+    rows = db.execute(
+        """
+        SELECT id, cell_key, cell_label, geojson, visited, visited_by, visited_at
+        FROM free_label_cells
+        ORDER BY cell_label COLLATE NOCASE, id
+        """
+    ).fetchall()
+    db.close()
+    return [dict(r) for r in rows]
+
+
+def get_free_label_progress():
+    db = get_db()
+    row = db.execute(
+        """
+        SELECT
+            COUNT(*) AS total_cells,
+            COALESCE(SUM(CASE WHEN visited = 1 THEN 1 ELSE 0 END), 0) AS visited_cells,
+            MAX(visited_at) AS last_visited_at
+        FROM free_label_cells
+        """
+    ).fetchone()
+    db.close()
+    total = int(row['total_cells'] or 0)
+    visited = int(row['visited_cells'] or 0)
+    return {
+        'total_cells': total,
+        'visited_cells': visited,
+        'remaining_cells': max(0, total - visited),
+        'last_visited_at': row['last_visited_at'],
+    }
+
+
+def mark_free_label_cell_visited(cell_key: str, worker_name: str):
+    db = get_db()
+    db.execute(
+        """
+        UPDATE free_label_cells
+        SET visited = 1,
+            visited_by = CASE WHEN visited = 1 THEN visited_by ELSE ? END,
+            visited_at = CASE WHEN visited = 1 THEN visited_at ELSE CURRENT_TIMESTAMP END
+        WHERE cell_key = ?
+        """,
+        (worker_name, cell_key)
+    )
+    row = db.execute(
+        """
+        SELECT id, cell_key, cell_label, geojson, visited, visited_by, visited_at
+        FROM free_label_cells
+        WHERE cell_key = ?
+        """,
+        (cell_key,)
+    ).fetchone()
+    db.commit()
+    db.close()
+    return dict(row) if row else None
 
 
 # ── Groups ────────────────────────────────────────────────────────────────────
@@ -270,7 +451,7 @@ def get_classes(active_only=True):
     q = "SELECT * FROM classes"
     if active_only:
         q += " WHERE active=1"
-    q += " ORDER BY sort_order, number"
+    q += " ORDER BY number"
     rows = db.execute(q).fetchall()
     db.close()
     return [dict(r) for r in rows]
@@ -278,19 +459,23 @@ def get_classes(active_only=True):
 
 def upsert_class(data: dict):
     db = get_db()
+    class_id = None
     if data.get('id'):
         db.execute("""UPDATE classes SET number=?,name=?,color=?,description=?,active=?,sort_order=?
-                      WHERE id=?""",
+                     WHERE id=?""",
                    (data['number'], data['name'], data['color'],
                     data.get('description',''), data.get('active',1),
                     data.get('sort_order',0), data['id']))
+        class_id = int(data['id'])
     else:
-        db.execute("""INSERT INTO classes (number,name,color,description,active,sort_order)
-                      VALUES (?,?,?,?,?,?)""",
+        cur = db.execute("""INSERT INTO classes (number,name,color,description,active,sort_order)
+                     VALUES (?,?,?,?,?,?)""",
                    (data['number'], data['name'], data['color'],
                     data.get('description',''), data.get('active',1), data.get('sort_order',0)))
+        class_id = int(cur.lastrowid)
     db.commit()
     db.close()
+    return class_id
 
 
 def delete_class(class_id):
@@ -298,6 +483,80 @@ def delete_class(class_id):
     db.execute("DELETE FROM classes WHERE id=?", (class_id,))
     db.commit()
     db.close()
+
+
+def count_class_examples(class_id):
+    db = get_db()
+    row = db.execute("SELECT COUNT(*) AS n FROM class_examples WHERE class_id=?", (class_id,)).fetchone()
+    db.close()
+    return int(row["n"] if row else 0)
+
+
+def get_class_examples(class_id=None):
+    db = get_db()
+    q = """
+        SELECT ce.*, c.name AS class_name, i.original_filename AS image_name
+        FROM class_examples ce
+        JOIN classes c ON c.id = ce.class_id
+        LEFT JOIN images i ON i.id = ce.image_id
+    """
+    params = []
+    if class_id is not None:
+        q += " WHERE ce.class_id=?"
+        params.append(class_id)
+    q += " ORDER BY ce.created_at DESC, ce.id DESC"
+    rows = db.execute(q, params).fetchall()
+    db.close()
+    return [dict(r) for r in rows]
+
+
+def get_class_example(example_id):
+    db = get_db()
+    row = db.execute("""
+        SELECT ce.*, c.name AS class_name, i.original_filename AS image_name
+        FROM class_examples ce
+        JOIN classes c ON c.id = ce.class_id
+        LEFT JOIN images i ON i.id = ce.image_id
+        WHERE ce.id=?
+    """, (example_id,)).fetchone()
+    db.close()
+    return dict(row) if row else None
+
+
+def add_class_example(class_id, image_id, example_path, bands_json, source_type='image'):
+    if count_class_examples(class_id) >= 6:
+        raise ValueError("This class already has the maximum of 6 examples")
+
+    db = get_db()
+    cur = db.execute("""
+        INSERT INTO class_examples (class_id, image_id, example_path, bands, source_type)
+        VALUES (?, ?, ?, ?, ?)
+    """, (class_id, image_id, example_path, bands_json, source_type))
+    db.commit()
+    example_id = cur.lastrowid
+    db.close()
+    return example_id
+
+
+def update_class_example(example_id, class_id, image_id, example_path, bands_json, source_type='image'):
+    db = get_db()
+    db.execute("""
+        UPDATE class_examples
+        SET class_id=?, image_id=?, example_path=?, bands=?, source_type=?
+        WHERE id=?
+    """, (class_id, image_id, example_path, bands_json, source_type, example_id))
+    db.commit()
+    db.close()
+    return example_id
+
+
+def delete_class_example(example_id):
+    db = get_db()
+    row = db.execute("SELECT * FROM class_examples WHERE id=?", (example_id,)).fetchone()
+    db.execute("DELETE FROM class_examples WHERE id=?", (example_id,))
+    db.commit()
+    db.close()
+    return dict(row) if row else None
 
 
 def resolve_other_class(name: str):
@@ -331,12 +590,12 @@ def resolve_other_class(name: str):
 # ── Labels ────────────────────────────────────────────────────────────────────
 
 def add_label(image_id, worker_name, geojson_str, label_type, class_id, tile_size_m,
-              basemap=None):
+              basemap=None, source='manual', sam_score=None):
     db = get_db()
     cur = db.execute("""
-        INSERT INTO labels (image_id,worker_name,geojson,label_type,class_id,tile_size_m,basemap)
-        VALUES (?,?,?,?,?,?,?)
-    """, (image_id, worker_name, geojson_str, label_type, class_id, tile_size_m, basemap))
+        INSERT INTO labels (image_id,worker_name,geojson,label_type,class_id,tile_size_m,basemap,source,sam_score)
+        VALUES (?,?,?,?,?,?,?,?,?)
+    """, (image_id, worker_name, geojson_str, label_type, class_id, tile_size_m, basemap, source, sam_score))
     db.commit()
     lid = cur.lastrowid
     db.close()

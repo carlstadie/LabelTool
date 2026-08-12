@@ -1,0 +1,20 @@
+# Python cache/venv artifacts
+__pycache__/
+*.py[cod]
+.venv/
+
+# VS Code/local editor state
+.vscode/
+
+# Runtime application data (keep local)
+labeller.db
+labeller.db-*
+uploads/
+previews/
+exports/
+cache/
+class_examples/
+
+# Local model artifacts
+models/
+original_models/

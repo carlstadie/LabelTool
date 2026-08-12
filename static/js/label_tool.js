@@ -23,6 +23,8 @@ let savedLayers      = {};     // label_id → layer map
 
 let activeDrawHandler  = null;
 let deleteClickHandler = null;
+let wand = null;
+const DEFAULT_STRETCH = [2, 98];
 
 // ── Init ────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
@@ -47,6 +49,20 @@ document.addEventListener('DOMContentLoaded', () => {
   drawnItems = new L.FeatureGroup();
   map.addLayer(drawnItems);
 
+  wand = new WandMode(map, {
+    getContext: () => ({
+      source: 'image',
+      imageId: IMAGE_META.id,
+      bands: currentBands(),
+      stretch: DEFAULT_STRETCH,
+      latLngToImagePixel,
+    }),
+    classForKey: (k) => CLASSES.find(c => c.number === parseInt(k, 10))?.id ?? null,
+    onCommit: (geojson, classId, meta) => saveLabel(geojson, classId, meta),
+    onStatus: setStatusBar,
+  });
+  wand.attach().then((ok) => { if (!ok) hideWandButton(); });
+
   map.on('mousemove', e => {
     setStatusVal('sb-lat', e.latlng.lat.toFixed(6));
     setStatusVal('sb-lon', e.latlng.lng.toFixed(6));
@@ -67,11 +83,38 @@ function setStatusVal(id, val) {
   if (el) el.textContent = val;
 }
 
+function setStatusBar(text) {
+  setStatusVal('sb-mode', text);
+}
+
+function currentBands() {
+  return ['band-r', 'band-g', 'band-b'].map(id => parseInt(document.getElementById(id).value, 10));
+}
+
+function latLngToImagePixel(latlng) {
+  const zoom = map.getZoom();
+  const nw = map.project([IMAGE_META.wgs84_north, IMAGE_META.wgs84_west], zoom);
+  const se = map.project([IMAGE_META.wgs84_south, IMAGE_META.wgs84_east], zoom);
+  const p = map.project(latlng, zoom);
+  const col = ((p.x - nw.x) / Math.max(se.x - nw.x, 1e-9)) * IMAGE_META.w;
+  const row = ((p.y - nw.y) / Math.max(se.y - nw.y, 1e-9)) * IMAGE_META.h;
+  return {
+    col: Math.max(0, Math.min(IMAGE_META.w - 1, col)),
+    row: Math.max(0, Math.min(IMAGE_META.h - 1, row)),
+  };
+}
+
+function hideWandButton() {
+  document.getElementById('btn-wand')?.style.setProperty('display', 'none');
+  if (currentMode === 'wand') setMode('cursor');
+}
+
 // ── Drawing Modes ───────────────────────────────────────────────
 function setMode(mode) {
   // FIX 3: clean up previous handlers before setting new mode
   if (activeDrawHandler) { activeDrawHandler.disable(); activeDrawHandler = null; }
   if (deleteClickHandler) { map.off('click', deleteClickHandler); deleteClickHandler = null; }
+  if (wand && mode !== 'wand') wand.disable();
   
   // Clean up custom draw state
   if (drawMarker) { map.removeLayer(drawMarker); drawMarker = null; }
@@ -81,19 +124,26 @@ function setMode(mode) {
   setStatusVal('sb-mode', mode);
 
   // Sync ribbon button active state
-  ['btn-cursor','btn-rectangle','btn-polygon','btn-delete'].forEach(id => {
+  ['btn-cursor','btn-rectangle','btn-point','btn-stream','btn-polygon','btn-wand','btn-delete'].forEach(id => {
     document.getElementById(id)?.classList.remove('active');
   });
   const modeToBtn = {
     cursor: 'btn-cursor', rectangle: 'btn-rectangle',
-    polygon: 'btn-polygon', delete: 'btn-delete',
+    point: 'btn-point', stream: 'btn-stream',
+    polygon: 'btn-polygon', wand: 'btn-wand', delete: 'btn-delete',
   };
   document.getElementById(modeToBtn[mode] || 'btn-cursor')?.classList.add('active');
 
   if (mode === 'rectangle') {
     startRectangleDraw();
+  } else if (mode === 'point') {
+    startPointDraw();
+  } else if (mode === 'stream') {
+    startStreamDraw();
   } else if (mode === 'polygon') {
     startPolygonDraw();
+  } else if (mode === 'wand') {
+    wand?.enable();
   } else if (mode === 'delete') {
     // Delete mode: persistent click handler — Esc or mode change exits
     map.dragging.disable();
@@ -116,6 +166,163 @@ let polygonVertices = [];
 let polygonMarkers  = [];   // vertex indicators; tracked for safe removal
 let polygonOnClick = null;
 let polygonOnDblClick = null;
+let polygonOnContextMenu = null;
+let streamVertices = [];
+let streamMarkers = [];
+let streamOnMouseDown = null;
+let streamOnMouseMove = null;
+let streamOnMouseUp = null;
+let streamOnContextMenu = null;
+let streamTempLine = null;
+let streamIsDrawing = false;
+
+function startPointDraw() {
+  map.dragging.disable();
+
+  const onClick = (e) => {
+    map.off('click', onClick);
+    const pt = L.circleMarker(e.latlng, {
+      radius: 6,
+      color: '#7abfdc',
+      weight: 2,
+      fillColor: '#7abfdc',
+      fillOpacity: 0.25,
+    });
+    onShapeCreated({ layer: pt, layerType: 'point' });
+  };
+
+  map.on('click', onClick);
+  activeDrawHandler = { disable: () => map.off('click', onClick) };
+}
+
+function startStreamDraw() {
+  map.dragging.disable();
+  streamVertices = [];
+  streamMarkers = [];
+  streamTempLine = null;
+  streamIsDrawing = false;
+
+  const addVertexMarker = (latlng) => {
+    const m = L.circleMarker(latlng, {
+      radius: 2.5,
+      color: '#7abfdc',
+      weight: 1,
+      fillColor: '#fff',
+      fillOpacity: 0.9,
+      interactive: false,
+    });
+    m.addTo(map);
+    streamMarkers.push(m);
+  };
+
+  const clearStreamMarkers = () => {
+    streamMarkers.forEach(m => { try { map.removeLayer(m); } catch (_) {} });
+    streamMarkers = [];
+  };
+
+  const updateTempLine = () => {
+    if (streamTempLine) map.removeLayer(streamTempLine);
+    if (streamVertices.length < 2) return;
+    const pts = streamVertices.map(v => [v.lat, v.lng]);
+    streamTempLine = L.polyline(pts, {
+      color: '#7abfdc',
+      weight: 2,
+      opacity: 0.8,
+      lineJoin: 'round',
+      lineCap: 'round',
+      interactive: false,
+    }).addTo(map);
+  };
+
+  const pushVertex = (latlng) => {
+    const last = streamVertices[streamVertices.length - 1];
+    if (last) {
+      const a = map.latLngToContainerPoint(last);
+      const b = map.latLngToContainerPoint(latlng);
+      if (a.distanceTo(b) < 6) return;
+    }
+    streamVertices.push(latlng);
+    addVertexMarker(latlng);
+    updateTempLine();
+  };
+
+  const finalizeStream = () => {
+    if (streamVertices.length < 3) {
+      alert('Stream polygon requires at least 3 points. Hold left mouse and trace, then right-click to close.');
+      return;
+    }
+
+    map.off('mousedown', streamOnMouseDown);
+    map.off('mousemove', streamOnMouseMove);
+    map.off('mouseup', streamOnMouseUp);
+    map.off('contextmenu', streamOnContextMenu);
+
+    const pts = streamVertices.map(v => [v.lat, v.lng]);
+    if (streamTempLine) map.removeLayer(streamTempLine);
+    clearStreamMarkers();
+
+    const poly = L.polygon(pts, {
+      color: '#7abfdc',
+      weight: 2,
+      fillOpacity: 0.1,
+      lineJoin: 'round',
+      lineCap: 'round',
+      smoothFactor: 0,
+    });
+
+    streamVertices = [];
+    streamOnMouseDown = null;
+    streamOnMouseMove = null;
+    streamOnMouseUp = null;
+    streamOnContextMenu = null;
+    streamTempLine = null;
+    streamIsDrawing = false;
+
+    onShapeCreated({ layer: poly, layerType: 'polygon' });
+  };
+
+  streamOnMouseDown = e => {
+    if (e.originalEvent && e.originalEvent.button !== 0) return;
+    streamIsDrawing = true;
+    pushVertex(e.latlng);
+  };
+
+  streamOnMouseMove = e => {
+    if (!streamIsDrawing) return;
+    pushVertex(e.latlng);
+  };
+
+  streamOnMouseUp = e => {
+    if (!streamIsDrawing) return;
+    pushVertex(e.latlng);
+    streamIsDrawing = false;
+  };
+
+  streamOnContextMenu = e => {
+    if (e.originalEvent) e.originalEvent.preventDefault();
+    finalizeStream();
+  };
+
+  map.on('mousedown', streamOnMouseDown);
+  map.on('mousemove', streamOnMouseMove);
+  map.on('mouseup', streamOnMouseUp);
+  map.on('contextmenu', streamOnContextMenu);
+
+  activeDrawHandler = { disable: () => {
+    if (streamOnMouseDown) map.off('mousedown', streamOnMouseDown);
+    if (streamOnMouseMove) map.off('mousemove', streamOnMouseMove);
+    if (streamOnMouseUp) map.off('mouseup', streamOnMouseUp);
+    if (streamOnContextMenu) map.off('contextmenu', streamOnContextMenu);
+    streamVertices = [];
+    streamOnMouseDown = null;
+    streamOnMouseMove = null;
+    streamOnMouseUp = null;
+    streamOnContextMenu = null;
+    streamIsDrawing = false;
+    clearStreamMarkers();
+    if (streamTempLine) { map.removeLayer(streamTempLine); streamTempLine = null; }
+  }};
+}
 
 function startRectangleDraw() {
   map.dragging.disable();
@@ -206,6 +413,7 @@ function startPolygonDraw() {
     }
     map.off('click', polygonOnClick);
     map.off('dblclick', polygonOnDblClick);
+    map.off('contextmenu', polygonOnContextMenu);
     
     const bounds = polygonVertices.map(v => [v.lat, v.lng]);
     
@@ -220,17 +428,26 @@ function startPolygonDraw() {
     polygonVertices = [];
     polygonOnClick = null;
     polygonOnDblClick = null;
+    polygonOnContextMenu = null;
     onShapeCreated({ layer: poly, layerType: 'polygon' });
   };
   
   map.on('click', polygonOnClick);
   map.on('dblclick', polygonOnDblClick);
+  // Right-click closes polygon immediately to avoid waiting for double-click timing.
+  polygonOnContextMenu = (e) => {
+    if (e.originalEvent) e.originalEvent.preventDefault();
+    polygonOnDblClick(e);
+  };
+  map.on('contextmenu', polygonOnContextMenu);
   activeDrawHandler = { disable: () => {
     if (polygonOnClick) map.off('click', polygonOnClick);
     if (polygonOnDblClick) map.off('dblclick', polygonOnDblClick);
+    if (polygonOnContextMenu) map.off('contextmenu', polygonOnContextMenu);
     polygonVertices = [];
     polygonOnClick = null;
     polygonOnDblClick = null;
+    polygonOnContextMenu = null;
     clearVertexMarkers();
     if (tempLine) { map.removeLayer(tempLine); tempLine = null; }
   }};
@@ -363,24 +580,49 @@ function confirmWithClass(classId) {
   const { layer, type } = pendingLayer;
   pendingLayer = null;
 
+  const entry = addLabelLayer(layer, classId, type);
+  if (!entry) return;
+  saveEntry(entry);
+
+  // Auto-restart draw mode so user can keep drawing without re-clicking ribbon
+  if (currentMode === 'rectangle' || currentMode === 'point' || currentMode === 'stream' || currentMode === 'polygon') {
+    const m = currentMode;
+    setTimeout(() => setMode(m), 60);
+  }
+}
+
+function addLabelLayer(layer, classId, type, meta = null) {
   const cls = CLASSES.find(c => c.id === classId);
-  if (!cls) return;
+  if (!cls) return null;
 
   styleLayer(layer, cls.color, true);
   drawnItems.addLayer(layer);
 
-  const entry = { layer, classId, type, saved: false, label_id: null };
+  const entry = { layer, classId, type, saved: false, label_id: null, meta };
   pendingLabels.push(entry);
   layer.bindPopup(popupHTML(cls, WORKER_NAME, true));
   layer.on('click', () => { if (currentMode === 'delete') deleteLabel(entry); });
 
   updateCounts();
-  saveEntry(entry);
+  return entry;
+}
 
-  // Auto-restart draw mode so user can keep drawing without re-clicking ribbon
-  if (currentMode === 'rectangle' || currentMode === 'polygon') {
-    const m = currentMode;
-    setTimeout(() => setMode(m), 60);
+async function saveLabel(geojson, classId, meta = {}) {
+  let targetClassId = classId;
+  if (isOtherClass(classId)) {
+    const resolvedId = await resolveOtherClassChoice();
+    if (!resolvedId) {
+      setStatusBar('Wand: save cancelled');
+      return;
+    }
+    targetClassId = resolvedId;
+  }
+  const geoLayer = L.geoJSON(geojson);
+  const layer = geoLayer.getLayers().length === 1 ? geoLayer.getLayers()[0] : geoLayer;
+  const entry = addLabelLayer(layer, targetClassId, 'polygon', meta);
+  if (entry) {
+    entry.geojson = geojson;
+    saveEntry(entry);
   }
 }
 
@@ -412,7 +654,7 @@ function popupHTML(cls, worker, unsaved) {
 async function saveEntry(entry, options = {}) {
   if (!entry || entry.saved) return;
   try {
-    const geom = entry.layer.toGeoJSON().geometry;
+    const geom = entry.geojson || entry.layer.toGeoJSON().geometry;
     const resp = await fetch('/api/labels', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -423,6 +665,8 @@ async function saveEntry(entry, options = {}) {
         label_type: entry.type,
         class_id: entry.classId,
         tile_size_m: TILE_SIZE_M,
+        source: entry.meta?.source,
+        sam_score: entry.meta?.score,
       }),
     });
     if (!resp.ok) return;
@@ -479,7 +723,16 @@ async function loadExistingLabels() {
     for (const lbl of items) {
       let layer;
       try {
-        layer = L.geoJSON(JSON.parse(lbl.geojson)).getLayers()[0];
+        const featureLayer = L.geoJSON(JSON.parse(lbl.geojson), {
+          pointToLayer: (_feature, latlng) => L.circleMarker(latlng, {
+            radius: 6,
+            color: '#4A90D9',
+            weight: 2,
+            fillColor: '#4A90D9',
+            fillOpacity: 0.25,
+          }),
+        });
+        layer = featureLayer.getLayers().length === 1 ? featureLayer.getLayers()[0] : featureLayer;
       } catch { continue; }
 
       const cls = CLASSES.find(c => c.id === lbl.class_id) ||
@@ -601,6 +854,7 @@ function onKeyDown(e) {
   if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
 
   const pickerOpen = document.getElementById('class-picker-overlay').style.display !== 'none';
+  if (currentMode === 'wand' && wand?.active && wand.pending) return;
 
   // 0–9: class hotkeys — use e.code for keyboard-layout independence
   const digitMatch = /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
@@ -624,7 +878,10 @@ function onKeyDown(e) {
 
   const k = e.key.toLowerCase();
   if (k === 'r')       setMode('rectangle');
+  else if (k === 'o')  setMode('point');
+  else if (k === 't')  setMode('stream');
   else if (k === 'p')  setMode('polygon');
+  else if (k === 'w')  setMode('wand');
   else if (k === 'd')  deleteSelected();
   else if (k === 'c')  closeImage();
   else if (k === 'escape') setMode('cursor');

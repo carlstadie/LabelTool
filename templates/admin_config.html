@@ -47,6 +47,27 @@
             <input type="number" name="default_tile_size_m" class="form-control" value="{{ cfg.default_tile_size_m }}" min="10" max="10000">
           </div>
         </div>
+        <hr style="border:none;border-top:1px solid var(--gray-200);margin:1rem 0;">
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">SAM Cache Size (GB)</label>
+            <input type="number" name="sam_cache_max_gb" class="form-control" value="{{ cfg.sam_cache_max_gb }}" min="0.1" max="256" step="0.1">
+            <div class="form-hint">Disk space used for cached embeddings</div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Use GPU</label>
+            <select name="sam_use_gpu" class="form-control">
+              <option value="1" {% if cfg.sam_use_gpu in ['1', 1, True] %}selected{% endif %}>Yes</option>
+              <option value="0" {% if cfg.sam_use_gpu in ['0', 0, False] %}selected{% endif %}>No</option>
+            </select>
+            <div class="form-hint">Choose CPU-only mode if CUDA is unavailable</div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">GPU Index</label>
+            <input type="number" name="sam_gpu_index" class="form-control" value="{{ cfg.sam_gpu_index }}" min="0" step="1">
+            <div class="form-hint">Used when GPU mode is enabled</div>
+          </div>
+        </div>
         <button type="submit" class="btn btn-primary">Save Configuration</button>
       </form>
     </div>

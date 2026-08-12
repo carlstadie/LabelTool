@@ -11,7 +11,7 @@ from datetime import datetime
 
 try:
     import geopandas as gpd
-    from shapely.geometry import shape, mapping
+    from shapely.geometry import MultiPolygon, shape, mapping
     import pandas as pd
     HAS_GEO = True
 except ImportError:
@@ -42,6 +42,8 @@ def labels_to_geodataframe(labels: list):
             'class_color': lbl.get('class_color', ''),
             'label_type':  lbl['label_type'],
             'basemap':     lbl.get('basemap', ''),
+            'source':      lbl.get('source', 'manual'),
+            'sam_score':   lbl.get('sam_score'),
             'tile_size_m': lbl.get('tile_size_m'),
             'created_at':  lbl['created_at'],
         })
@@ -79,7 +81,12 @@ def export_labels(labels: list, fmt: str) -> tuple[bytes, str, str]:
     if fmt in ("shapefile", "shp"):
         with tempfile.TemporaryDirectory() as tmpdir:
             out = Path(tmpdir) / "labels"
-            gdf.to_file(str(out), driver="ESRI Shapefile")
+            shp_gdf = gdf.copy()
+            if shp_gdf.geom_type.isin(["Polygon", "MultiPolygon"]).all():
+                shp_gdf["geometry"] = shp_gdf.geometry.apply(
+                    lambda geom: MultiPolygon([geom]) if geom.geom_type == "Polygon" else geom
+                )
+            shp_gdf.to_file(str(out), driver="ESRI Shapefile")
             zip_buf = io.BytesIO()
             with zipfile.ZipFile(zip_buf, 'w', zipfile.ZIP_DEFLATED) as zf:
                 for f in Path(tmpdir).glob("labels.*"):

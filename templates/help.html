@@ -12,128 +12,749 @@
   </div>
 </header>
 
+<style>
+/* ── Role switcher + audience filtering (scoped to the help page) ────────── */
+.help-root .role-bar{
+  display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;
+  padding:.85rem 1rem;margin-bottom:1.5rem;border-radius:10px;
+  background:rgba(127,190,225,.07);border:1px solid rgba(127,190,225,.22);
+}
+.help-root .role-bar-label{
+  font-family:var(--font-mono,monospace);font-size:.68rem;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--gray-400,#8ba4c0);margin-right:.35rem;
+}
+.help-root .role-btn{
+  appearance:none;cursor:pointer;font:inherit;font-size:.82rem;font-weight:600;
+  padding:.42rem .95rem;border-radius:999px;
+  border:1px solid rgba(127,190,225,.35);
+  background:transparent;color:inherit;opacity:.72;
+  transition:background .15s,opacity .15s,border-color .15s;
+}
+.help-root .role-btn:hover{opacity:1;border-color:rgba(127,190,225,.7);}
+.help-root .role-btn[aria-pressed="true"]{
+  opacity:1;background:rgba(127,190,225,.9);color:#06131f;border-color:transparent;
+}
+.help-root .role-hint{
+  font-size:.78rem;color:var(--gray-500,#7d92ad);margin-left:auto;
+}
+@media (max-width:640px){ .help-root .role-hint{ margin-left:0;flex-basis:100%; } }
+
+/* the actual filtering */
+.help-root[data-role="admin"]  [data-aud="worker"],
+.help-root[data-role="worker"] [data-aud="admin"]{ display:none !important; }
+
+/* small audience tag shown on role-specific sections */
+.help-root .aud-tag{
+  display:inline-block;vertical-align:middle;margin-left:.6rem;
+  font-family:var(--font-mono,monospace);font-size:.6rem;letter-spacing:.1em;
+  text-transform:uppercase;padding:.18em .5em;border-radius:4px;
+  border:1px solid rgba(127,190,225,.35);color:var(--gray-400,#8ba4c0);
+  font-weight:500;
+}
+.help-root[data-role="admin"] .aud-tag,
+.help-root[data-role="worker"] .aud-tag{ display:none; }
+
+.help-root .help-grid{display:grid;grid-template-columns:220px 1fr;gap:2rem;max-width:960px;align-items:start;}
+.help-root .help-nav{
+  position:sticky;top:1.25rem;align-self:start;
+  padding:.9rem .7rem;border-radius:12px;border:1px solid var(--br,#e2e8f0);
+  background:var(--bg-card,#fff);box-shadow:var(--sh-xs,0 1px 2px rgba(0,0,0,.06));
+  max-height:calc(100vh - 6rem);overflow-y:auto;
+}
+.help-root .help-nav::-webkit-scrollbar{width:6px;}
+.help-root .help-nav::-webkit-scrollbar-thumb{background:rgba(122,191,220,.2);border-radius:999px;}
+.help-root .help-nav .nav-head{font-size:.68rem;font-family:var(--font-mono,monospace);letter-spacing:.12em;text-transform:uppercase;color:var(--tx-3,#94a3b8);margin:.2rem .2rem .35rem;}
+.help-root .help-nav a{display:flex;align-items:center;gap:.4rem;padding:.38rem .6rem;font-size:.8rem;border-radius:8px;color:var(--tx-2,#475569);border-left:2px solid transparent;transition:all var(--ease,150ms ease);} 
+.help-root .help-nav a:hover{color:var(--navy,#0c1e3a);border-left-color:var(--ice-400,#7abfdc);background:var(--bg-muted,#edf2f7);}
+
+.help-root .callout{
+  border-left:3px solid rgba(127,190,225,.75);
+  background:rgba(127,190,225,.07);
+  border-radius:0 8px 8px 0;padding:.8rem 1rem;margin:.9rem 0;font-size:.9rem;
+}
+.help-root .callout.warn{
+  border-left-color:#e8b061;background:rgba(232,176,97,.08);
+}
+.help-root .callout strong:first-child{display:block;margin-bottom:.2rem;}
+.help-root .help-nav a[data-aud]{ }
+.help-root .step-lead{font-weight:600;}
+</style>
+
+<div class="help-root" data-role="all" id="help-root">
 <div style="padding:2rem;max-width:1000px;margin:0 auto;">
   <div class="help-grid">
 
-    <!-- Nav -->
+    <!-- ══════════════ NAV ══════════════ -->
     <div class="help-nav">
       <div style="font-size:.7rem;font-family:var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--gray-400);margin-bottom:.5rem;">Contents</div>
-      <a href="#overview">Overview</a>
-      <a href="#admin">Admin Portal</a>
-      <a href="#worker">Worker Portal</a>
-      <a href="#labelling">Labelling Tool</a>
-      <a href="#keyboard">Keyboard Shortcuts</a>
-      <a href="#export">Export Formats</a>
-      <a href="#setup">Setup & Installation</a>
+      <a href="#overview">What this is</a>
+      <a href="#roles">Admin or worker?</a>
+      <a href="#install">Installing it</a>
+      <a href="#commands">Commands you can run</a>
+
+      <div data-aud="admin" style="font-size:.65rem;font-family:var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--gray-400);margin:.9rem 0 .35rem;">For admins</div>
+      <a href="#admin-config" data-aud="admin">1 · Configuration</a>
+      <a href="#admin-groups" data-aud="admin">2 · Groups</a>
+      <a href="#admin-upload" data-aud="admin">3 · Uploading images</a>
+      <a href="#admin-classes" data-aud="admin">4 · Classes &amp; examples</a>
+      <a href="#admin-grid" data-aud="admin">5 · Free-label grid</a>
+      <a href="#admin-monitor" data-aud="admin">6 · Keeping an eye on it</a>
+
+      <div data-aud="worker" style="font-size:.65rem;font-family:var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--gray-400);margin:.9rem 0 .35rem;">For workers</div>
+      <a href="#worker-start" data-aud="worker">1 · Signing in</a>
+      <a href="#worker-queue" data-aud="worker">2 · Picking an image</a>
+      <a href="#worker-screen" data-aud="worker">3 · The labelling screen</a>
+      <a href="#worker-tools" data-aud="worker">4 · The drawing tools</a>
+      <a href="#worker-classes" data-aud="worker">5 · Assigning a class</a>
+      <a href="#worker-free" data-aud="worker">6 · Free labelling</a>
+      <a href="#worker-finish" data-aud="worker">7 · Close vs. Complete</a>
+
+      <div style="font-size:.65rem;font-family:var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--gray-400);margin:.9rem 0 .35rem;">Reference</div>
+      <a href="#keyboard">Keyboard shortcuts</a>
+      <a href="#export">Exporting</a>
+      <a href="#labeldata">What's in a label</a>
+      <a href="#status">Image statuses</a>
+      <a href="#troubleshooting">When something breaks</a>
+      <a href="#manual-setup">The traditional install</a>
     </div>
 
-    <!-- Content -->
+    <!-- ══════════════ CONTENT ══════════════ -->
     <div>
 
+      <!-- ─── Role switcher ─── -->
+      <div class="role-bar">
+        <span class="role-bar-label">Show me</span>
+        <button type="button" class="role-btn" data-role-set="all" aria-pressed="true">Everything</button>
+        <button type="button" class="role-btn" data-role-set="admin" aria-pressed="false">Admin only</button>
+        <button type="button" class="role-btn" data-role-set="worker" aria-pressed="false">Worker only</button>
+        <span class="role-hint">Your choice is remembered on this device.</span>
+      </div>
+
+      <!-- ═══ OVERVIEW ═══ -->
       <div class="help-section" id="overview">
-        <h2>Overview</h2>
-        <p>{{ cfg.app_name }} is a local-network remote sensing image labelling platform developed for the Permafrost Remote Sensing section of the Alfred Wegener Institute. It supports GeoTIFF image uploads, multi-class polygon/rectangle annotation, and export to multiple geospatial formats.</p>
-        <p style="margin-top:.75rem;">The platform runs on a local server and provides two separate access points:</p>
+        <h2>What is {{ cfg.app_name }}?</h2>
+        <p>{{ cfg.app_name }} is a small web app for drawing labels on remote sensing imagery. Somebody runs it on a laptop or a lab machine, everyone else opens a link in their browser, and that's it!</p>
+        <p style="margin-top:.75rem;">You upload GeoTIFFs, define the things you want marked, and people draw shapes on them. At the end you export everything as proper GIS files. It was built for the Permafrost Remote Sensing section at the Alfred Wegener Institute, so it is opinionated about Arctic imagery, but nothing stops you using it on anything else.</p>
+        <p style="margin-top:.75rem;">Two links, two jobs:</p>
         <ul style="margin:.5rem 0 .5rem 1.25rem;line-height:2;">
-          <li><strong>Admin Portal</strong> — <code>http://&lt;server&gt;:5000/admin</code></li>
-          <li><strong>Worker Portal</strong> — <code>http://&lt;server&gt;:5000/worker</code></li>
+          <li><strong>Admin</strong> — <code>http://&lt;server&gt;:5000/admin</code></li>
+          <li><strong>Worker</strong> — <code>http://&lt;server&gt;:5000/worker</code></li>
         </ul>
+        <div class="callout">
+          <strong>Where your data lives</strong>
+          Everything sits in one folder on the machine running the app: the database, the uploaded images, the exports. Nothing goes to a cloud service. Backing up a campaign means copying that folder.
+        </div>
       </div>
 
-      <div class="help-section" id="admin">
-        <h2>Admin Portal</h2>
-        <p>Log in with the <strong>Admin Token</strong> (default: <code>awi-admin-2024</code>, can be changed in Admin Config).</p>
-        <h4 style="margin-top:1rem;">Groups</h4>
-        <p>Organise images into groups by <em>project</em>, <em>region</em>, or <em>sensor</em>. Create groups before uploading images.</p>
-        <h4 style="margin-top:1rem;">Upload Images</h4>
-        <p>Drag &amp; drop or browse for GeoTIFF files (.tif / .tiff). Images must be georeferenced. Upon upload, metadata (CRS, resolution, band count, bounding box) is extracted and a preview PNG is generated. Large images are resampled for display.</p>
-        <h4 style="margin-top:1rem;">Label Classes</h4>
-        <p>Define classes with a <strong>key number</strong> (1–9), name, colour, and description. Workers press the corresponding number key to assign the class to a drawn shape. Default classes are provided for common permafrost features.</p>
-        <h4 style="margin-top:1rem;">Configuration</h4>
-        <p>Set the application name, subtitle, organisation line, logo URL, admin token, and default tile size.</p>
+      <!-- ═══ ROLES ═══ -->
+      <div class="help-section" id="roles">
+        <h2>Admin or worker?</h2>
+        <p>In this tool we ahve two distinct roles: admin and worker. It's worth knowing which one you are before reading further. You can use the buttons at the top of this page to hide the half that isn't yours.</p>
+        <h4 style="margin-top:1rem;">You're an admin if…</h4>
+        <p>you're the one setting up the campaign. You upload the imagery, decide what the classes are, write the descriptions everyone else will follow, and pull the results out at the end. You need the admin token to get in. Usually this is one person per project.</p>
+        <h4 style="margin-top:1rem;">You're a worker if…</h4>
+        <p>you're here to label. It's as simple as that.</p>
+        <p style="margin-top:.75rem;">Of course, nothing stops one person being both, if you're running your own project you'll spend ten minutes in the admin portal and then the next three weeks in the worker portal.</p>
       </div>
 
-      <div class="help-section" id="worker">
-        <h2>Worker Portal</h2>
-        <p>Workers enter their name (no password required) at login. The name is recorded with every label created. The image queue shows all <strong>available</strong> images. Clicking <em>Label →</em> opens the labelling tool and marks the image as <em>in progress</em>.</p>
+      <!-- ═══ INSTALL ═══ -->
+      <div class="help-section" id="install">
+        <h2>Installing it</h2>
+        <p>We'll use <strong>pixi</strong>. Trust me, it's the better way. It reads the project's <code>pixi.toml</code>, downloads exactly the right versions of Python, GDAL, rasterio and everything else into a local folder, and never touches the rest of your system. No environment to activate, no dependency conflicts with whatever else you have installed, and the next person who clones the repo gets a byte-for-byte identical setup.</p>
+        <p style="margin-top:.75rem;">If you are a conda purist and this offends you, the traditional venv route is <a href="#manual-setup">at the bottom of this page</a>. It works fine. It's just more steps and more ways to end up with a broken GDAL.</p>
+
+        <h4 style="margin-top:1.25rem;">Step 1 — install pixi, once per machine</h4>
+        <div class="help-code-wrap">
+          <button type="button" class="help-code-copy" data-copy-target="pixi-install-code">Copy</button>
+          <pre id="pixi-install-code" class="help-code"><code># Linux / macOS
+curl -fsSL https://pixi.sh/install.sh | bash
+
+# Windows (PowerShell)
+iwr -useb https://pixi.sh/install.ps1 | iex</code></pre>
+        </div>
+        <p style="font-size:.85rem;color:var(--gray-600);">Close and reopen your terminal afterwards so <code>pixi</code> is on your PATH.</p>
+
+        <h4 style="margin-top:1.25rem;">Step 2 — get the code and build the environment</h4>
+        <div class="help-code-wrap">
+          <button type="button" class="help-code-copy" data-copy-target="pixi-setup-code">Copy</button>
+          <pre id="pixi-setup-code" class="help-code"><code>git clone &lt;repository-url&gt; LabelTool
+cd LabelTool
+pixi install</code></pre>
+        </div>
+        <p style="font-size:.85rem;color:var(--gray-600);">The first run downloads a few hundred megabytes and takes a couple of minutes. Every run after that is instant, because it's all cached and locked.</p>
+
+        <h4 style="margin-top:1.25rem;">Step 3 — start it</h4>
+        <div class="help-code-wrap">
+          <button type="button" class="help-code-copy" data-copy-target="pixi-run-code">Copy</button>
+          <pre id="pixi-run-code" class="help-code"><code>pixi run start
+
+# Admin:  http://localhost:5000/admin
+# Worker: http://localhost:5000/worker
+# Help:   http://localhost:5000/help</code></pre>
+        </div>
+        <p style="margin-top:.75rem;">That's it! <code>pixi run start</code> also downloads the MobileSAM checkpoint (about 39 MB) the first time, because the <code>start</code> task depends on <code>fetch-models</code>. Every start after that skips it in a fraction of a second.</p>
+        <div class="callout">
+          <strong>No internet? Still fine.</strong>
+          If the model download fails, the app says so and starts anyway, it just hides the magic wand button. Drawing, classes and export all work exactly the same.
+        </div>
+
+        <h4 style="margin-top:1.25rem;">What you should see</h4>
+        <p>The terminal prints the addresses it's listening on, including the LAN address other people should use. Something like <code>http://192.168.1.10:5000/worker</code>. see these LAN-Adrsses for sharing, not <code>localhost</code>.</p>
+        <p style="margin-top:.5rem;"><strong>Leave that terminal window open.</strong> It is the server and closing it stops the app for everyone. It's also the single best diagnostic you have: most problems announce themselves there in plain English before anyone notices in the browser. <code>Ctrl+C</code> shuts it down cleanly when you're done.</p>
+        <p style="margin-top:.5rem;">If nobody else can reach it, the firewall is nearly always the culprit. On Linux: <code>sudo ufw allow 5000/tcp</code>. On Windows, allow Python through on private networks.</p>
+
+        <div class="callout warn">
+          <strong>Windows: don't run it from a network share</strong>
+          If the project folder sits on a UNC path like <code>\\smb.institute.de\projects\…</code>, you'll get a cryptic numpy DLL error at startup. Windows refuses to load native libraries over SMB. Put the project on a local drive (<code>C:\LabelTool</code>) and it works. Your imagery can live wherever you like — it's the environment that has to be local.
+        </div>
+
+        <div class="callout warn">
+          <strong>On a Mac?</strong>
+          The manifest currently lists <code>win-64</code> and <code>linux-64</code> only, so <code>pixi install</code> will refuse to solve on Apple silicon. Add the platform once with <code>pixi project platform add osx-arm64</code> (or <code>osx-64</code> on Intel) and it will resolve but bear in mind nobody has tested that combination yet.
+        </div>
       </div>
 
-      <div class="help-section" id="labelling">
-        <h2>Labelling Tool</h2>
-        <h4>Ribbon Tools</h4>
-        <ul style="margin:.5rem 0 .5rem 1.25rem;line-height:2;">
-          <li><strong>Pan</strong> — Navigate the image (drag to pan, scroll to zoom)</li>
-          <li><strong>Rectangle</strong> — Click and drag to draw a bounding box (like QGIS)</li>
-          <li><strong>Polygon</strong> — Click vertices; double-click to close</li>
-          <li><strong>Delete</strong> — Click any label to remove it</li>
-          <li><strong>Grid</strong> — Toggle tile grid overlay</li>
-        </ul>
-        <h4 style="margin-top:1rem;">Tile Grid</h4>
-        <p>The grid divides the image into tiles of the specified size in <strong>metres</strong>. Adjust the slider in the ribbon (10 m – 2000 m). The grid is redrawn instantly and is stored per-label for provenance.</p>
-        <h4 style="margin-top:1rem;">Band Order</h4>
-        <p>Use the <strong>R / G / B</strong> dropdowns in the ribbon to change which bands are mapped to red, green, and blue. The image preview re-renders after a short delay. Useful for false-colour composites on multi-band imagery.</p>
-        <h4 style="margin-top:1rem;">Assigning Classes</h4>
-        <p>After you finish drawing a shape, a class picker automatically appears. Select a class by clicking it or pressing its corresponding number key (0–9). Key <strong>0</strong> opens the <em>Other</em> flow: enter a new class name or type an existing class name/number.</p>
-        <h4 style="margin-top:1rem;">Saving</h4>
-        <p>Labels are saved to the server immediately after creation. You can still click <strong>Save</strong> or press <span class="help-kbd">S</span> to retry any pending unsaved labels; an auto-save retry also runs every 2 minutes. Dashed borders indicate unsaved labels; solid borders indicate saved ones.</p>
-        <h4 style="margin-top:1rem;">Finishing</h4>
-        <p>Use <strong>Close</strong> (or <span class="help-kbd">C</span>) to save your current labels and end your session while returning the image to <em>available</em>. Use <strong>Complete</strong> (or <span class="help-kbd">Enter</span>) to save all labels and mark the image as <em>done</em>.</p>
-      </div>
+      <!-- ═══ COMMANDS ═══ -->
+      <div class="help-section" id="commands">
+        <h2>Every command you can run</h2>
+        <p>All of these are run from the project folder. <code>pixi run &lt;name&gt;</code> executes a task defined in <code>pixi.toml</code>; you never have to activate anything first. <code>pixi task list</code> prints this same list from the terminal if you'd rather not come back here.</p>
 
-      <div class="help-section" id="keyboard">
-        <h2>Keyboard Shortcuts</h2>
-        <table>
-          <thead><tr><th>Key</th><th>Action</th></tr></thead>
+        <h4 style="margin-top:1.25rem;">Running the app</h4>
+        <table style="margin-top:.5rem;">
+          <thead><tr><th>Command</th><th>What it does</th><th>When</th></tr></thead>
           <tbody>
-            <tr><td><span class="help-kbd">R</span></td><td>Rectangle draw mode</td></tr>
-            <tr><td><span class="help-kbd">P</span></td><td>Polygon draw mode</td></tr>
-            <tr><td><span class="help-kbd">D</span></td><td>Delete mode (click label to remove)</td></tr>
-            <tr><td><span class="help-kbd">C</span></td><td>Close image and return it to queue</td></tr>
-            <tr><td><span class="help-kbd">Esc</span></td><td>Return to pan/cursor mode</td></tr>
-            <tr><td><span class="help-kbd">G</span></td><td>Toggle tile grid</td></tr>
-            <tr><td><span class="help-kbd">S</span></td><td>Save all pending labels</td></tr>
-            <tr><td><span class="help-kbd">Enter</span></td><td>Mark complete &amp; return to queue</td></tr>
-            <tr><td><span class="help-kbd">1</span>–<span class="help-kbd">9</span></td><td>Select class by key number</td></tr>
-            <tr><td><span class="help-kbd">0</span></td><td>Other class prompt (when class picker is open)</td></tr>
+            <tr><td><code>pixi run start</code></td><td>Starts the development server on port 5000, fetching the model first if needed</td><td>The normal way. Fine for a handful of people labelling at once.</td></tr>
+            <tr><td><code>pixi run serve-prod</code></td><td>Starts under gunicorn with 4 workers and 2 threads each</td><td>A workshop, a course, or a busy campaign where the dev server starts feeling slow.</td></tr>
           </tbody>
         </table>
+        <p style="margin-top:.5rem;font-size:.85rem;color:var(--gray-600);">Note that <code>serve-prod</code> is Linux-only and gunicorn doesn't run on Windows. On a Windows machine, <code>start</code> is your only option, and it's genuinely fine up to about eight concurrent labellers.</p>
+
+        <h4 style="margin-top:1.25rem;">Models</h4>
+        <table style="margin-top:.5rem;">
+          <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+          <tbody>
+            <tr><td><code>pixi run fetch-models</code></td><td>Downloads the default MobileSAM checkpoint (~39 MB). Safe to re-run — it skips anything already there. Runs automatically before <code>start</code>.</td></tr>
+            <tr><td><code>pixi run fetch-models-all</code></td><td>Downloads every known checkpoint, including SAM ViT-H (~2.4 GB). Only needed on a GPU machine configured to use the big model.</td></tr>
+            <tr><td><code>pixi run list-models</code></td><td>Shows which checkpoints are present and which are missing. First thing to run when the wand button has vanished.</td></tr>
+          </tbody>
+        </table>
+
+        <h4 style="margin-top:1.25rem;">Checks</h4>
+        <table style="margin-top:.5rem;">
+          <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+          <tbody>
+            <tr><td><code>pixi run selftest</code></td><td>End-to-end magic wand check: resolves the backend and device, times a cold encode, a warm cache hit and a click-to-polygon round trip, and validates the mask geometry against a synthetic shape. Run it after any environment change, and before a field campaign.</td></tr>
+            <tr><td><code>pixi run selftest-cpu</code></td><td>The same check, forced onto the CPU/ONNX path regardless of what auto-detection would pick. Useful for reproducing a laptop problem on a GPU machine.</td></tr>
+          </tbody>
+        </table>
+        <p style="margin-top:.5rem;font-size:.85rem;color:var(--gray-600);">A healthy selftest reports a cold encode of roughly a second on a laptop CPU, a warm cache hit in single-digit milliseconds, and an area ratio near 1.0. If cold encode is under a second, the wand will feel instant to a labeller.</p>
+
+        <h4 style="margin-top:1.25rem;">Housekeeping</h4>
+        <table style="margin-top:.5rem;">
+          <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+          <tbody>
+            <tr><td><code>pixi run backup</code></td><td>Writes a timestamped copy of the label database into <code>backups/</code>. Uses SQLite's backup API, so it's safe to run while the server is live. Prints the filename it created.</td></tr>
+            <tr><td><code>pixi run clear-cache</code></td><td>Empties the wand's embedding cache. Always safe and it rebuilds on demand, at the cost of one slow first click per area.</td></tr>
+          </tbody>
+        </table>
+        <div class="callout" data-aud="admin">
+          <strong>Run the backup nightly during a campaign</strong>
+          <code>labeller.db</code> <em>is</em> the campaign and every label, class, group and setting lives in it. The backup takes about five seconds. Losing three weeks of labelling does not.
+        </div>
+
+        <h4 style="margin-top:1.25rem;">Pixi itself</h4>
+        <table style="margin-top:.5rem;">
+          <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+          <tbody>
+            <tr><td><code>pixi install</code></td><td>Builds or updates the environment from the lockfile. Run it after pulling changes.</td></tr>
+            <tr><td><code>pixi task list</code></td><td>Lists every task in the manifest.</td></tr>
+            <tr><td><code>pixi list</code></td><td>Shows every installed package and version — handy when reporting a bug.</td></tr>
+            <tr><td><code>pixi shell</code></td><td>Drops you into the environment so a plain <code>python</code> is the right one. Type <code>exit</code> to leave.</td></tr>
+            <tr><td><code>pixi add &lt;package&gt;</code></td><td>The correct way to add a dependency. Never <code>pip install</code> into the environment by hand — the lockfile stops matching reality and the next person gets a different setup.</td></tr>
+          </tbody>
+        </table>
+        <p style="margin-top:.75rem;font-size:.85rem;color:var(--gray-600);">There's also a separate <code>samexport</code> environment (<code>pixi run -e samexport …</code>) used for converting SAM checkpoints to ONNX. You don't need it for normal use, and <code>pixi install</code> ignores it.</p>
+      </div>
+
+      <!-- ══════════════════════════════════════════════════════
+           ADMIN
+           ══════════════════════════════════════════════════════ -->
+
+      <div class="help-section" id="admin-config" data-aud="admin">
+        <h2>Admin · 1 · Configuration <span class="aud-tag">Admin</span></h2>
+        <p>Log in at <code>/admin</code> with the admin token, then go to <strong>Configuration</strong> first. Ten minutes here saves a lot of confusion later.</p>
+        <p style="margin-top:.75rem;"><strong>Change the token before anyone else joins.</strong> It's the only thing standing between your campaign and someone accidentally deleting an image.</p>
+        <table style="margin-top:.75rem;">
+          <thead><tr><th>Setting</th><th>What it does</th><th>Suggestion</th></tr></thead>
+          <tbody>
+            <tr><td><code>app_name</code></td><td>Title in headers and login pages</td><td>Short project name — people see it constantly</td></tr>
+            <tr><td><code>app_subtitle</code></td><td>Secondary line in the UI</td><td>Team or campaign description</td></tr>
+            <tr><td><code>organization</code></td><td>Attribution line</td><td>Your institute or lab</td></tr>
+            <tr><td><code>logo_url</code></td><td>Optional logo; empty falls back to the text logo</td><td>A stable HTTPS URL</td></tr>
+            <tr><td><code>contact_email</code></td><td>Who to ask when something's odd</td><td>A shared mailbox, not a personal one</td></tr>
+            <tr><td><code>admin_token</code></td><td>Password for every admin page</td><td>Change it. Now.</td></tr>
+            <tr><td><code>max_preview_px</code></td><td>Largest generated preview dimension</td><td>3000 is a good default; lower it on weak hardware</td></tr>
+            <tr><td><code>default_tile_size_m</code></td><td>Starting tile-grid size for workers</td><td>100 m, then tune to your feature size</td></tr>
+            <tr><td><code>sam_cache_max_gb</code></td><td>Disk budget for cached SAM embeddings</td><td>Raise it for bigger teams or bigger images</td></tr>
+            <tr><td><code>sam_use_gpu</code></td><td>Use CUDA for the wand</td><td>Set to <em>No</em> on CPU-only machines, or every request logs a warning</td></tr>
+            <tr><td><code>sam_gpu_index</code></td><td>Which GPU to use</td><td>0, unless you're sharing a multi-GPU node</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="help-section" id="admin-groups" data-aud="admin">
+        <h2>Admin · 2 · Create your groups <span class="aud-tag">Admin</span></h2>
+        <p>A <strong>group</strong> is a folder for images. Workers filter their queue by group, so this is really a question of how you want work distributed either by campaign, by region, or by sensor.</p>
+        <p style="margin-top:.75rem;">Make the groups <em>before</em> you upload anything, because you'll be asked to pick one during upload. Good names are specific and dated: <code>Unalakleet_2026_Trinity</code> beats <code>drone stuff</code> when you come back to it in eighteen months.</p>
+        <div class="callout">
+          <strong>Rule of thumb</strong>
+          One group per intent, not one group per folder on your disk. If you'd want a worker to be able to say "I'll do all of <em>that</em> today", it should be a group.
+        </div>
+      </div>
+
+      <div class="help-section" id="admin-upload" data-aud="admin">
+        <h2>Admin · 3 · Upload the imagery <span class="aud-tag">Admin</span></h2>
+        <p>Drag GeoTIFFs onto the upload page (or browse for them) and pick the group they belong to. The server reads the CRS, resolution, band count and bounding box, works out the WGS 84 footprint, and renders a preview PNG. Big images get resampled for display, so a 4 GB orthomosaic still opens in the browser without trouble.</p>
+        <p style="margin-top:.75rem;">The one hard requirement: <strong>the file must be georeferenced</strong>. A plain TIFF with no CRS can't be placed on a map, and the upload will be rejected. If you're unsure, <code>gdalinfo yourfile.tif</code> will tell you in the first few lines.</p>
+        <div class="callout">
+          <strong>Upload one image first</strong>
+          Seriously. Upload a single scene, label it yourself end to end, and only then upload the rest.
+        </div>
+      </div>
+
+      <div class="help-section" id="admin-classes" data-aud="admin">
+        <h2>Admin · 4 · Define classes and examples <span class="aud-tag">Admin</span></h2>
+        <p>This is the part that decides whether your dataset is any good. Everything else is plumbing.</p>
+
+        <h4 style="margin-top:1rem;">Classes</h4>
+        <p>Each class gets a <strong>key number</strong> (1–9), a name, a colour, and a description. Workers press that number key to assign the class, so the number is the thing they'll actually use — the name is just so they know which number.</p>
+        <p style="margin-top:.75rem;">Write the description as a <em>decision rule</em>, not a definition. The person reading it is tired, it's late afternoon, and they need to decide about this specific ambiguous blob without asking anyone:</p>
+        <ul style="margin:.5rem 0 .5rem 1.25rem;line-height:1.9;">
+          <li>❌ <em>Driftwood</em></li>
+          <li>✅ <em>Single log, both ends visible, longer than about 1 m. If it's touching two or more other logs, it's a jam instead.</em></li>
+        </ul>
+        <p style="margin-top:.75rem;">Keep the list to about seven classes. Beyond that people stop using the number keys, start hunting the list with the mouse, and throughput falls off a cliff.</p>
+
+        <h4 style="margin-top:1.25rem;">Don't forget "Other"</h4>
+        <p>Workers can press <span class="help-kbd">0</span> during class assignment to open the <em>Other</em> flow, where they can type a new class name or point at an existing one. This is a genuinely useful escape hatch: it gives people somewhere to put ambiguous objects instead of guessing, and those are exactly the ones you want to review later. </p>
+
+        <h4 style="margin-top:1.25rem;">Class examples</h4>
+        <p>Under <strong>Class Examples</strong> you can attach reference examples to each class. Do this. A picture of a borderline case settles arguments that three paragraphs of description won't, and it's the first thing a new labeller looks at.</p>
+      
+      </div>
+
+      <div class="help-section" id="admin-grid" data-aud="admin">
+        <h2>Admin · 5 · The free-label grid <span class="aud-tag">Admin</span></h2>
+        <p>Free labelling lets workers annotate directly on web basemaps, without any uploaded image. That's great for regional work, but it has an obvious failure mode: without any structure, people wander. Three workers all end up labelling the same interesting-looking bay, and nobody touches the boring coastline in between.</p>
+        <p style="margin-top:.75rem;">The <strong>free-label grid</strong> fixes that. You upload a set of cells covering your area of interest, and the app tracks which ones have been visited. Everyone can see what's been covered, so the team works through the area systematically instead of by instinct.</p>
+
+        <h4 style="margin-top:1rem;">When it makes sense</h4>
+        <ul style="margin:.5rem 0 .5rem 1.25rem;line-height:1.9;">
+          <li><strong>Worth it</strong> — several people, a large area, and you need to be able to say "this region has been surveyed completely". Anything that ends up in a paper with a coverage claim.</li>
+          <li><strong>Skip it</strong> — one person, exploratory work, or you're just marking a handful of known sites. The overhead isn't worth it.</li>
+        </ul>
+
+        <h4 style="margin-top:1.25rem;">Building one</h4>
+        <p>Make the grid in QGIS (<em>Vector → Research Tools → Create Grid</em>), clip it to your area of interest, and upload it on the <strong>Free Label</strong> admin page. Cell size is the real decision: pick something a worker can genuinely finish in one sitting. Cells that take three hours don't get marked as visited, and cells that take thirty seconds turn the progress display into noise.</p>
+        <p style="margin-top:.75rem;">The same page lets you clear the grid and watch visited-cell progress as the campaign runs.</p>
+        <div class="callout">
+          <strong>Match the cell size to the basemap</strong>
+          Free labelling is limited by whatever the basemap resolution is. At Sentinel-2's 10 m you're looking for lakes and landforms, not individual objects — so the cells can be large. On high-resolution ESRI or Google imagery you'll want them much smaller, because there's far more to look at per square kilometre.
+        </div>
+      </div>
+
+      <div class="help-section" id="admin-monitor" data-aud="admin">
+        <h2>Admin · 6 · Keeping an eye on it <span class="aud-tag">Admin</span></h2>
+        <p>Once people are labelling, there are three things worth checking regularly, and they take about two minutes.</p>
+        <ul style="margin:.75rem 0 .5rem 1.25rem;line-height:1.9;">
+          <li><strong>The queue.</strong> Images stuck in <code>in_progress</code> with nobody working on them usually mean somebody closed their browser tab. Reopen them.</li>
+          <li><strong>The class distribution.</strong> A class nobody ever uses is almost never a class that doesn't occur .</li>
+          <li><strong>The map view.</strong> Look at everyone's labels on one map. Geometry in the wrong place, or one person's labels looking systematically different from everyone else's, jumps out instantly here and is invisible in a table.</li>
+        </ul>
+        <h4 style="margin-top:1.25rem;">Reopening and deleting</h4>
+        <p><strong>Reopen</strong> puts a finished image back into the queue and clears its assignment. Use it for review passes, or when somebody completed a scene by accident. It's completely safe; the labels stay.</p>
+        <p style="margin-top:.75rem;"><strong>Delete</strong> removes the image <em>and every label drawn on it</em>, with no undo. Export first. Always.</p>
+        <div class="callout">
+          <strong>Export before you finish, not after</strong>
+          As soon as a handful of scenes are done, export to GeoPackage and open it in QGIS. Check the geometry lands where it should and the attributes are what your pipeline expects. Discovering a schema problem after twenty thousand labels is a bad afternoon.
+        </div>
+      </div>
+
+      <!-- ══════════════════════════════════════════════════════
+           WORKER
+           ══════════════════════════════════════════════════════ -->
+
+      <div class="help-section" id="worker-start" data-aud="worker">
+        <h2>Worker · 1 · Signing in <span class="aud-tag">Worker</span></h2>
+        <p>Go to <code>/worker</code> and type your name. That's it.</p>
+        <div class="callout warn">
+          <strong>Use the same spelling every single time</strong>
+          <em>Spock</em>, <em>spock</em> and <em>Mr. Spock</em> are three different people as far as the database is concerned, and they'll be three different people in every export and every progress count. Pick a spelling now and stick to it. If your team has a convention, follow it.
+        </div>
+      </div>
+
+      <div class="help-section" id="worker-queue" data-aud="worker">
+        <h2>Worker · 2 · Picking an image <span class="aud-tag">Worker</span></h2>
+        <p>The queue shows every image that's ready to be worked on, as a grid of thumbnails with status badges. Filter by group if your project has several, then click <strong>Label →</strong> on whichever one you fancy.</p>
+        <p style="margin-top:.75rem;">The moment you open it, the image is marked <em>in progress</em> and assigned to you, so nobody else picks up the same scene without knowing. That also means: if you're not actually going to work on it, close it properly rather than leaving the tab open for three days.</p>
+      </div>
+
+      <div class="help-section" id="worker-screen" data-aud="worker">
+        <h2>Worker · 3 · The labelling screen <span class="aud-tag">Worker</span></h2>
+        <p>It looks busy at first, but there are only four things on it and each does exactly one job.</p>
+        <table style="margin-top:.75rem;">
+          <thead><tr><th>Area</th><th>What it's for</th></tr></thead>
+          <tbody>
+            <tr><td>Ribbon</td><td>Drawing tools, the grid toggle, tile size, band order, and the save / close / complete buttons</td></tr>
+            <tr><td>Class panel</td><td>Every class with its number and colour. </td></tr>
+            <tr><td>Map</td><td>The image. Scroll to zoom, drag to pan, draw when a tool is active</td></tr>
+            <tr><td>Status</td><td>How many labels you've drawn and whether anything is still unsaved</td></tr>
+          </tbody>
+        </table>
+
+        <h4 style="margin-top:1.25rem;">Band order</h4>
+        <p>The <strong>R / G / B</strong> dropdowns decide which band of the file gets shown as red, green and blue. On a four-band image, <code>1,2,3</code> is natural colour and <code>4,1,2</code> is a false-colour infrared composite where vegetation lights up. The preview re-renders after a short pause.</p>
+        <p style="margin-top:.5rem;">This only changes how the picture looks to you, your labels are unaffected. It does change what the magic wand sees, though: if you can't see a feature in the current band order, the wand won't find it either.</p>
+
+        <h4 style="margin-top:1.25rem;">The tile grid</h4>
+        <p>Press <span class="help-kbd">G</span> to toggle a grid over the image, and set its spacing in metres with the ribbon slider (10 m – 2000 m). It exists to stop you wandering: pick a spacing where one cell roughly fills your screen at working zoom, then sweep left to right, top to bottom, and finish each cell before moving on.</p>
+        <p style="margin-top:.5rem;">The tile size in effect when you draw is stored with each label, so it's also a small piece of provenance.</p>
+
+        <h4 style="margin-top:1.25rem;">Saving</h4>
+        <p>Labels are sent to the server as soon as you create them, so in normal use there's nothing to do. <strong>Dashed border = not yet saved. Solid border = saved.</strong> If a label stays dashed, the network hiccuped; press <span class="help-kbd">S</span> to retry. An automatic retry also runs every two minutes.</p>
+      </div>
+
+      <div class="help-section" id="worker-tools" data-aud="worker">
+        <h2>Worker · 4 · The drawing tools <span class="aud-tag">Worker</span></h2>
+        <p>One tool is active at a time and the ribbon always shows which. <span class="help-kbd">Esc</span> gets you back to plain panning from anywhere, worth remembering when the map starts behaving strangely.</p>
+
+        <h4 style="margin-top:1rem;"><span class="help-kbd">Esc</span> Pan</h4>
+        <p>No drawing. Drag to move, scroll to zoom. Where you start and where you return.</p>
+
+        <h4 style="margin-top:1rem;"><span class="help-kbd">O</span> Point</h4>
+        <p>One click, one label. The fastest tool by a wide margin. Use it when you're counting things or marking positions and the shape genuinely doesn't matter. Presence and location is often all your analysis needs, and a point takes a second where a polygon takes fifteen.</p>
+
+        <h4 style="margin-top:1rem;"><span class="help-kbd">R</span> Rectangle</h4>
+        <p>Click and drag a box, release. Works like QGIS. The right choice for object detection training data, where a bounding box <em>is</em> the label, and for anything where you want a rough extent without caring about the exact outline.</p>
+
+        <h4 style="margin-top:1rem;"><span class="help-kbd">P</span> Polygon</h4>
+        <p>Click each corner, double-click to close. Slow but precise. Use it when the shape carries information you actually need — an area, a length, a boundary you'll measure later. For segmentation training data, this is the one that produces usable masks.</p>
+
+        <h4 style="margin-top:1rem;"><span class="help-kbd">T</span> Stream</h4>
+        <p>Hold the left mouse button and trace freehand, then right-click to finish. Much more comfortable than clicking forty polygon vertices when you're following something long and wiggly f. e. a shoreline, a gully edge, a log jam boundary. Zoom in a bit first; freehand at low zoom produces jagged results.</p>
+
+        <h4 style="margin-top:1rem;"><span class="help-kbd">W</span> Magic wand</h4>
+        <p>Click on an object and the model (SAM) outlines it for you. On a clean target this turns a fifteen-second polygon into a one-second click, and the boundary is usually better than a human would draw in a hurry.</p>
+        <ul style="margin:.5rem 0 .5rem 1.25rem;line-height:1.9;">
+          <li><strong>Click</strong> — a point <em>on</em> the thing you want</li>
+          <li><strong>Shift-click</strong> — a point on something that got wrongly included, to cut it out</li>
+          <li><strong>Drag a box</strong> — restrict the search to a rectangle</li>
+        </ul>
+        <p>The proposal appears as a provisional shape. It <strong>isn't saved yet</strong>. Refine it with more clicks, and when you're happy, press a class key to keep it. <span class="help-kbd">Esc</span> throws it away.</p>
+        <p style="margin-top:.5rem;">One click is often ambiguous: the model can't tell whether you meant the lake, the lake plus its bay, or the whole system. T</p>
+        <p style="margin-top:.5rem;"><strong>The first click in a new area takes about a second</strong>, then everything after that is instant. The model has to look at the image once before it can answer questions about it; after that the result is cached.</p>
+        <div class="callout">
+          <strong>The wand is an accelerator, not an authority</strong>
+          It's excellent on objects with a clear edge against a contrasting background. It struggles at the resolution limit, on low-contrast boundaries, and on dense overlapping piles where even you can't say where one object ends. If the outline is wrong, fix it or discard it. Never keep a bad boundary just because it appeared quickly.
+        </div>
+
+        <h4 style="margin-top:1.25rem;"><span class="help-kbd">D</span> Delete</h4>
+        <p>Click any label to remove it. The mode <strong>stays on</strong> until you leave it, so you can clear several in a row. If clicking the map keeps destroying things, that's why. <span class="help-kbd">Esc</span>.</p>
+      </div>
+
+      <div class="help-section" id="worker-classes" data-aud="worker">
+        <h2>Worker · 5 · Assigning a class <span class="aud-tag">Worker</span></h2>
+        <p>When you finish a shape, the class picker pops up on its own. Click a class, or, much better, press its number key. The shape takes on the class colour and is saved.</p>
+        <p style="margin-top:.75rem;">This is the loop you'll repeat a few thousand times, so it's worth getting fluent: <em>draw, number, draw, number</em>, without your hand leaving the mouse or the number row. People who use the keys are roughly twice as fast as people who click.</p>
+        <h4 style="margin-top:1.25rem;">When nothing fits: <span class="help-kbd">0</span></h4>
+        <p>Press <span class="help-kbd">0</span> while the picker is open to get the <em>Other</em> flow. You can type a brand-new class name, or type an existing class's name or number.</p>
+        <p style="margin-top:.5rem;">Use it rather than forcing an awkward object into a class it doesn't belong in. A guess looks identical to a real label in the export and quietly pollutes the dataset; an <em>Other</em> entry is a flag that somebody will look at. If you find yourself reaching for it repeatedly with the same kind of object, tell your admin.</p>
+      </div>
+
+      <div class="help-section" id="worker-free" data-aud="worker">
+        <h2>Worker · 6 · Free labelling <span class="aud-tag">Worker</span></h2>
+        <p>Sometimes there's no image to open. You want to mark lake outlines across a whole region, or note survey targets before a flight. <strong>Free labelling</strong> lets you draw straight onto a web basemap, ESRI imagery, Google satellite, Bing aerial, OSM, with no upload and no waiting.</p>
+        <p style="margin-top:.75rem;">All the same tools work: point, rectangle, stream, polygon, delete, and the same number keys for classes. The only difference is that the app also records <strong>which basemap was on screen when you drew</strong>, which matters, because basemap quality varies enormously from one place to the next.</p>
+
+        <h4 style="margin-top:1.25rem;">Choosing a basemap</h4>
+        <p>Use the switcher and actually look at a few. Over the Arctic, ESRI World Imagery is the usual default, but coverage jumps between sub-metre and something much coarser between adjacent scenes. If it looks bad over your area, try another. Google is often sharpest, Bing is an independent source, and the Sentinel-2 layers are consistent and cloud-free but only useful for things larger than about a lake.</p>
+
+        <h4 style="margin-top:1.25rem;">If there's a grid</h4>
+        <p>Your admin may have loaded a grid of cells over the area. Visited cells are tracked, so the team can see what's been covered. Work through cells rather than roaming.</p>
+
+
+      </div>
+
+      <div class="help-section" id="worker-finish" data-aud="worker">
+        <h2>Worker · 7 · Close vs. Complete <span class="aud-tag">Worker</span></h2>
+        <p>Two buttons, and the difference matters more than it looks.</p>
+        <table style="margin-top:.75rem;">
+          <thead><tr><th>Button</th><th>Key</th><th>What it means</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Close</strong></td><td><span class="help-kbd">C</span></td><td>"I'm stopping for now." Saves your labels and puts the image back in the queue as <em>available</em>, so you or someone else can pick it up later.</td></tr>
+            <tr><td><strong>Complete</strong></td><td><span class="help-kbd">Enter</span></td><td>"This scene is finished." Saves everything and marks the image <em>done</em>. It leaves the queue and nobody sees it again.</td></tr>
+          </tbody>
+        </table>
+        <div class="callout warn">
+          <strong>The mistake everybody makes once</strong>
+          Hitting Complete when you meant Close. Nothing is lost and an admin can reopen it in two clicks, but <em>tell them</em>, or that half-labelled scene sits quietly in the "done" pile and ends up in the analysis as though it were finished.
+        </div>
+        <p style="margin-top:.75rem;">A practical note: work in sessions of 45–60 minutes. Accuracy on small objects falls off sharply after that, and a fast sloppy hour costs more in review than it saves in labelling.</p>
+      </div>
+
+      <!-- ══════════════════════════════════════════════════════
+           SHARED REFERENCE
+           ══════════════════════════════════════════════════════ -->
+
+      <div class="help-section" id="keyboard">
+        <h2>Keyboard shortcuts</h2>
+        <p>Worth learning on day one. The number keys alone will roughly double your speed.</p>
+        <table style="margin-top:.75rem;">
+          <thead><tr><th>Key</th><th>Action</th></tr></thead>
+          <tbody>
+            <tr><td><span class="help-kbd">O</span></td><td>Point mode</td></tr>
+            <tr><td><span class="help-kbd">R</span></td><td>Rectangle mode</td></tr>
+            <tr><td><span class="help-kbd">P</span></td><td>Polygon mode</td></tr>
+            <tr><td><span class="help-kbd">T</span></td><td>Stream (freehand) mode</td></tr>
+            <tr><td><span class="help-kbd">W</span></td><td>Magic wand mode</td></tr>
+            <tr><td><span class="help-kbd">D</span></td><td>Delete mode — stays on until you leave it</td></tr>
+            <tr><td><span class="help-kbd">Esc</span></td><td>Back to pan · also discards a pending wand shape</td></tr>
+            <tr><td><span class="help-kbd">G</span></td><td>Toggle the tile grid</td></tr>
+            <tr><td><span class="help-kbd">S</span></td><td>Retry saving anything still pending</td></tr>
+            <tr><td><span class="help-kbd">C</span></td><td>Close — save and return the image to the queue</td></tr>
+            <tr><td><span class="help-kbd">Enter</span></td><td>Complete — save and mark the image done</td></tr>
+            <tr><td><span class="help-kbd">1</span>–<span class="help-kbd">9</span></td><td>Assign that class to the shape you just drew</td></tr>
+            <tr><td><span class="help-kbd">0</span></td><td>Other class prompt, while the picker is open</td></tr>
+          </tbody>
+        </table>
+        <p style="margin-top:.75rem;font-size:.85rem;color:var(--gray-600);">Shortcuts are ignored while you're typing in a text box, so you can't accidentally switch modes mid-sentence.</p>
       </div>
 
       <div class="help-section" id="export">
-        <h2>Export Formats</h2>
-        <p>Both the Admin and Worker portals offer export of labels and image footprints with optional filtering by group, class, and (for workers) by own labels.</p>
-        <table style="margin-top:.75rem;">
-          <thead><tr><th>Format</th><th>Extension</th><th>Use Case</th></tr></thead>
+        <h2>Exporting</h2>
+        <p>Both portals can export, and the mechanics are the same in each. <span data-aud="admin">As an admin you get everything, filterable by group and class.</span><span data-aud="worker">As a worker you can pull out your own labels.</span></p>
+
+        <h4 style="margin-top:1.25rem;">Two things you can export</h4>
+        <ul style="margin:.5rem 0 .5rem 1.25rem;line-height:1.9;">
+          <li><strong>Labels</strong> — the shapes themselves, with all their attributes. This is the actual data product: your training set, or your measurements.</li>
+          <li><strong>Image footprints</strong> — the outline of each image, with a summary of which classes appear inside it. This answers "which scenes contain a log jam?" without touching the labels at all, and it's how you build a dataset inventory.</li>
+        </ul>
+
+        <h4 style="margin-top:1.25rem;">How to do it</h4>
+        <ol style="margin:.5rem 0 .5rem 1.25rem;line-height:1.9;">
+          <li>Open <strong>Export</strong> in your portal.</li>
+          <li>Choose <em>labels</em> or <em>footprints</em>.</li>
+          <li>Narrow it down if you want, by group, by class<span data-aud="admin">, by worker</span><span data-aud="worker">, or to just your own labels</span>. Leave the filters empty to get everything.</li>
+          <li>Pick a format and download. The file is generated on the spot.</li>
+        </ol>
+
+        <h4 style="margin-top:1.25rem;">Which format?</h4>
+        <table style="margin-top:.5rem;">
+          <thead><tr><th>Format</th><th>File</th><th>Choose it when</th></tr></thead>
           <tbody>
-            <tr><td>GeoJSON</td><td>.geojson</td><td>Web mapping, QGIS, universal</td></tr>
-            <tr><td>Shapefile</td><td>.zip</td><td>ArcGIS, QGIS, legacy workflows</td></tr>
-            <tr><td>GeoPackage</td><td>.gpkg</td><td>QGIS, single-file, open standard</td></tr>
-            <tr><td>GeoParquet</td><td>.parquet</td><td>Big data / ML pipelines, pandas/geopandas</td></tr>
-            <tr><td>CSV (WKT)</td><td>.csv</td><td>Tabular analysis, spreadsheets</td></tr>
+            <tr><td>GeoPackage</td><td>.gpkg</td><td>You're going into QGIS or ArcGIS. One file, real field names, no limits. The default recommendation.</td></tr>
+            <tr><td>GeoJSON</td><td>.geojson</td><td>You want something human-readable, or you're feeding a web map.</td></tr>
+            <tr><td>GeoParquet</td><td>.parquet</td><td>You're loading it into geopandas for training. Fast and compact at scale.</td></tr>
+            <tr><td>Shapefile</td><td>.zip</td><td>A collaborator insists. Note that it truncates field names to 10 characters.</td></tr>
+            <tr><td>CSV (WKT)</td><td>.csv</td><td>Tabular analysis or a quick look in a spreadsheet. Geometry lands in a WKT column.</td></tr>
           </tbody>
         </table>
-        <p style="margin-top:.75rem;"><strong>Image Footprints</strong> export the bounding boxes of images with a summary of which classes appear in each image — useful for scene-level filtering and dataset inventories.</p>
+
+        <div class="callout warn">
+          <strong>Reproject before you measure</strong>
+          Everything comes out in WGS 84 (EPSG:4326). If you're computing areas or lengths, reproject first — <code>gdf.to_crs(3413)</code> for the Arctic, or the right UTM zone. Areas calculated in degrees produce numbers that look plausible and are wrong.
+        </div>
       </div>
 
-      <div class="help-section" id="setup">
-        <h2>Setup &amp; Installation</h2>
-        <pre style="background:var(--gray-900);color:var(--ice-200);padding:1rem;border-radius:var(--radius);font-family:var(--font-mono);font-size:.8rem;overflow-x:auto;line-height:1.8;"># 1. Create a virtual environment
+      <div class="help-section" id="labeldata">
+        <h2>What's in a label</h2>
+        <p>Every label is a geometry plus enough metadata to trace it back to the image, the class, the person and the moment it was drawn.</p>
+        <table style="margin-top:.75rem;">
+          <thead><tr><th>Field</th><th>What it is</th><th>Example</th></tr></thead>
+          <tbody>
+            <tr><td><code>id</code></td><td>Unique label ID</td><td><code>8421</code></td></tr>
+            <tr><td><code>image_id</code></td><td>Which image it came from</td><td><code>117</code></td></tr>
+            <tr><td><code>geojson</code></td><td>The geometry itself, in WGS 84</td><td><code>{"type":"Polygon",…}</code></td></tr>
+            <tr><td><code>label_type</code></td><td>Which tool drew it</td><td><code>polygon</code>, <code>rectangle</code>, <code>point</code></td></tr>
+            <tr><td><code>class_id</code> + class info</td><td>Class id, name, colour and number</td><td><code>5 / Retrogressive Slump</code></td></tr>
+            <tr><td><code>worker_name</code></td><td>Who drew it</td><td><code>Spock</code></td></tr>
+            <tr><td><code>tile_size_m</code></td><td>Grid size active at the time</td><td><code>100</code></td></tr>
+            <tr><td><code>basemap</code></td><td>Basemap used, for free-label mode</td><td><code>esri_world_imagery</code></td></tr>
+            <tr><td><code>source</code></td><td>Drawn by hand, or wand-assisted</td><td><code>manual</code> / wand</td></tr>
+            <tr><td><code>sam_score</code></td><td>The model's confidence, when the wand was used</td><td><code>0.93</code></td></tr>
+            <tr><td><code>created_at</code></td><td>When it was drawn</td><td><code>2026-08-07T23:10:04Z</code></td></tr>
+          </tbody>
+        </table>
+        <p style="margin-top:.75rem;">Exports add a bit more context on top — <code>image_file</code>, <code>group</code>, <code>class_name</code>, <code>class_color</code>, <code>worker</code> — so you can filter and audit downstream without joining anything back.</p>
+        <p style="margin-top:.75rem;">The <code>source</code> and <code>sam_score</code> fields are worth knowing about: they let you check how much of a dataset was model-assisted, exclude it if a reviewer asks, and describe the method honestly in a paper.</p>
+      </div>
+
+      <div class="help-section" id="status">
+        <h2>Image statuses</h2>
+        <table>
+          <thead><tr><th>Status</th><th>Meaning</th><th>How it gets there</th></tr></thead>
+          <tbody>
+            <tr><td><code>available</code></td><td>Ready to be worked on</td><td>After upload, or when a worker clicks <em>Close</em></td></tr>
+            <tr><td><code>in_progress</code></td><td>Someone has it open</td><td>When a worker clicks <em>Label →</em></td></tr>
+            <tr><td><code>done</code></td><td>Finished</td><td>When a worker clicks <em>Complete</em></td></tr>
+          </tbody>
+        </table>
+        <p style="margin-top:.75rem;" data-aud="admin">Admins can reopen a <code>done</code> image to put it back to <code>available</code> — for a review pass, or to fix a premature Complete.</p>
+        <p style="margin-top:.75rem;" data-aud="worker">If an image you need is stuck as <code>in_progress</code> and nobody's on it, ask your admin to reopen it — it's a two-click fix.</p>
+      </div>
+
+      <div class="help-section" id="troubleshooting">
+        <h2>When something breaks</h2>
+
+        <h4>Nobody can reach the server</h4>
+        <p>Firewall first, nine times out of ten. Confirm the LAN address the app printed at startup, allow port 5000, and try again. Institute Wi-Fi sometimes isolates clients from each other, in which case a wired connection or a shared hotspot fixes it instantly — which is usually the answer in the field.</p>
+
+        <h4 style="margin-top:1rem;">Port 5000 is already in use</h4>
+        <p>Something else is on that port — quite often a second copy of this app you forgot about. Stop it, or start on a different port.</p>
+
+        <h4 style="margin-top:1rem;">The wand button isn't there</h4>
+        <p>The model file is missing. Check that <code>models/sam/mobile_sam.pt</code> exists; if not, re-run the download from the install section. Everything else works fine without it.</p>
+
+        <h4 style="margin-top:1rem;">A startup message says CUDA isn't available</h4>
+        <p>That's fine — the wand falls back to CPU automatically and still works, just a little slower on the first click. If the machine genuinely has no GPU, set <code>sam_use_gpu</code> to <em>No</em> in the configuration to stop the message repeating.</p>
+
+        <h4 style="margin-top:1rem;">A label stays dashed</h4>
+        <p>It hasn't reached the server. Press <span class="help-kbd">S</span> to retry. If it stays dashed, check your connection to the server before drawing anything else — don't keep labelling into a void.</p>
+
+        <h4 style="margin-top:1rem;">An upload was rejected</h4>
+        <p>Usually the file isn't georeferenced, or it's over the size limit. <code>gdalinfo yourfile.tif</code> will show you whether it has a CRS.</p>
+
+        <h4 style="margin-top:1rem;">Quick checks</h4>
+        <div class="help-code-wrap">
+          <button type="button" class="help-code-copy" data-copy-target="troubleshoot-code">Copy</button>
+          <pre id="troubleshoot-code" class="help-code"><code># is the model there?
+ls -lh models/sam/mobile_sam.pt
+
+# is the image georeferenced?
+gdalinfo /path/to/image.tif | head -20
+
+# what's downloaded and what isn't
+pixi run list-models
+
+# start the app
+pixi run start</code></pre>
+        </div>
+        <p style="margin-top:.75rem;">And the single best diagnostic: <strong>the terminal window running the app</strong>. Most problems announce themselves there in plain English before anyone notices in the browser. Keep it visible during a campaign.</p>
+      </div>
+
+      <div class="help-section" id="manual-setup">
+        <h2>The traditional install</h2>
+        <p>For the conda and venv faithful. This works, it's just more moving parts — and if GDAL or rasterio misbehave, pixi is the quickest way out.</p>
+        <div class="help-code-wrap">
+          <button type="button" class="help-code-copy" data-copy-target="manual-setup-code">Copy</button>
+          <pre id="manual-setup-code" class="help-code"><code># 1. Create a virtual environment
 python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
+source venv/bin/activate        # Windows: venv\Scripts\activate
 
 # 2. Install dependencies
 pip install -r requirements.txt
 
-# 3. Run the server
+# 3. Get the SAM weights (optional — enables the magic wand)
+mkdir -p models/sam
+curl -L -o models/sam/mobile_sam.pt \
+  https://raw.githubusercontent.com/ChaoningZhang/MobileSAM/master/weights/mobile_sam.pt
+
+# 4. Run the server
 python app.py
 
 # Admin:  http://localhost:5000/admin
 # Worker: http://localhost:5000/worker
-# Default admin token: awi-admin-2024</pre>
-        <p style="margin-top:.75rem;font-size:.85rem;color:var(--gray-600);">For network access, replace <code>localhost</code> with the server's LAN IP address. Workers connect from any browser on the same network.</p>
+# Help:   http://localhost:5000/help</code></pre>
+        </div>
+        <p style="margin-top:.75rem;font-size:.85rem;color:var(--gray-600);">With conda, swap steps 1–2 for <code>conda create -n labeltool python=3.12</code>, then install the geospatial packages from conda-forge before pip-installing the rest — mixing pip wheels with conda's GDAL is the classic route to import-time segfaults in this stack.</p>
+        <p style="margin-top:.75rem;font-size:.85rem;color:var(--gray-600);">For network access, replace <code>localhost</code> with the server's LAN IP. Workers connect from any browser on the same network.</p>
       </div>
 
     </div>
   </div>
 </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+/* ── Role switcher ──────────────────────────────────────────────────────── */
+(() => {
+  const root = document.getElementById('help-root');
+  const buttons = document.querySelectorAll('[data-role-set]');
+  if (!root || !buttons.length) return;
+
+  const KEY = 'pfl-help-role';
+
+  const apply = (role, persist) => {
+    root.setAttribute('data-role', role);
+    buttons.forEach((b) => {
+      b.setAttribute('aria-pressed', b.getAttribute('data-role-set') === role ? 'true' : 'false');
+    });
+    if (persist) {
+      try { localStorage.setItem(KEY, role); } catch (_e) { /* private mode, fine */ }
+    }
+  };
+
+  // ?role=admin in the URL wins, then the remembered choice, then "all"
+  let initial = 'all';
+  const param = new URLSearchParams(window.location.search).get('role');
+  if (param === 'admin' || param === 'worker' || param === 'all') {
+    initial = param;
+  } else {
+    try {
+      const stored = localStorage.getItem(KEY);
+      if (stored === 'admin' || stored === 'worker' || stored === 'all') initial = stored;
+    } catch (_e) { /* ignore */ }
+  }
+  apply(initial, false);
+
+  buttons.forEach((b) => {
+    b.addEventListener('click', () => apply(b.getAttribute('data-role-set'), true));
+  });
+})();
+
+/* ── Copy buttons ───────────────────────────────────────────────────────── */
+(() => {
+  const copyButtons = document.querySelectorAll('.help-code-copy');
+  if (!copyButtons.length) return;
+
+  const fallbackCopy = (text) => {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+  };
+
+  copyButtons.forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-copy-target');
+      const target = id ? document.getElementById(id) : null;
+      if (!target) return;
+      const text = target.innerText.trim();
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          fallbackCopy(text);
+        }
+        const oldLabel = btn.textContent;
+        btn.textContent = 'Copied';
+        btn.classList.add('copied');
+        setTimeout(() => {
+          btn.textContent = oldLabel;
+          btn.classList.remove('copied');
+        }, 1200);
+      } catch (_err) {
+        fallbackCopy(text);
+      }
+    });
+  });
+})();
+</script>
 {% endblock %}

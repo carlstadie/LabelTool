@@ -59,6 +59,7 @@ const BASEMAPS = [
 // ── State ───────────────────────────────────────────────────
 let map, tileLayer, drawnItems;
 let existingItems;
+let freeGridLayer;
 let currentMode        = 'cursor';
 let activeClassId      = null;
 let pendingLayer       = null;
@@ -69,6 +70,22 @@ let activeDrawHandler  = null;
 let deleteClickHandler = null;
 let activeBmId         = 'esri_imagery';
 let activeBmName       = 'Esri World Imagery';
+let wand               = null;
+let wandAvailable      = false;
+let wandBasemapIds     = new Set();
+let freeGridLayersByKey = new Map();
+let freeGridSelectedKey = null;
+let freeGridProgress = null;
+
+const FREE_TO_WAND_BASEMAP_ID = {
+  esri_imagery: 'esri_world_imagery',
+  esri_clarity: 'esri_world_imagery',
+  google_satellite: 'google_satellite',
+  google_hybrid: 'google_hybrid',
+  bing_aerial: null,
+  esri_topo: null,
+  osm: null,
+};
 
 // ── Init ────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
@@ -81,6 +98,15 @@ document.addEventListener('DOMContentLoaded', () => {
   drawnItems = new L.FeatureGroup();
   map.addLayer(drawnItems);
 
+  map.createPane('freeGridPane');
+  map.getPane('freeGridPane').style.zIndex = 350;
+  freeGridLayer = L.geoJSON(null, {
+    pane: 'freeGridPane',
+    bubblingMouseEvents: true,
+    style: feature => styleFreeGridFeature(feature?.properties || {}, false),
+    onEachFeature: (feature, layer) => bindFreeGridFeature(feature, layer),
+  }).addTo(map);
+
   applyBasemap('esri_imagery');
 
   map.on('mousemove', e => {
@@ -91,6 +117,24 @@ document.addEventListener('DOMContentLoaded', () => {
   onZoomChange();
 
   buildBasemapPanel();
+
+  wand = new WandMode(map, {
+    getContext: () => ({
+      source: 'basemap',
+      basemap: FREE_TO_WAND_BASEMAP_ID[activeBmId] || null,
+    }),
+    classForKey: (k) => CLASSES.find(c => c.number === parseInt(k, 10))?.id ?? null,
+    onCommit: (geojson, classId, meta) => saveWandLabel(geojson, classId, meta),
+    onStatus: text => setVal('sb-mode', text),
+  });
+  updateWandAvailabilityUi();
+  wand.attach().then(ok => {
+    wandAvailable = !!ok;
+    const allowed = wand?.status?.wand_basemaps;
+    wandBasemapIds = new Set(Array.isArray(allowed) ? allowed : []);
+    updateWandAvailabilityUi();
+  });
+
   document.addEventListener('keydown', onKeyDown);
 
   ['goto-lat', 'goto-lon', 'goto-zoom'].forEach(id => {
@@ -101,6 +145,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (CLASSES.length) selectClass(CLASSES[0].id);
   loadExistingLabels();
+  loadFreeGrid();
 });
 
 function setVal(id, val) {
@@ -120,6 +165,194 @@ function onZoomChange() {
   setVal('sb-zoom', z);
   setVal('zoom-val', z);
   setVal('res-val', '~' + mpp(z));
+}
+
+function styleFreeGridFeature(props, isSelected) {
+  if (props.visited) {
+    return {
+      color: isSelected ? '#93c5fd' : '#2563eb',
+      weight: isSelected ? 2.4 : 1.3,
+      fillColor: '#3b82f6',
+      fillOpacity: isSelected ? 0.34 : 0.18,
+      dashArray: '',
+    };
+  }
+  return {
+    color: isSelected ? '#f8fafc' : '#7abfdc',
+    weight: isSelected ? 2.2 : 1.1,
+    fillColor: '#8ecae6',
+    fillOpacity: isSelected ? 0.14 : 0.04,
+    dashArray: isSelected ? '' : '5 4',
+  };
+}
+
+function setFreeGridInteractive(isInteractive) {
+  const pane = map?.getPane?.('freeGridPane');
+  if (!pane) return;
+  // When drawing, disable pointer events on the guide grid so map clicks are not swallowed.
+  pane.style.pointerEvents = isInteractive ? 'auto' : 'none';
+
+  // Also toggle per-feature interactivity because vector layers can still consume clicks.
+  if (freeGridLayer?.eachLayer) {
+    freeGridLayer.eachLayer(layer => {
+      layer.options.interactive = isInteractive;
+      if (layer._path) layer._path.style.pointerEvents = isInteractive ? 'auto' : 'none';
+    });
+  }
+}
+
+function applyFreeGridLayerStyle(layer) {
+  if (!layer?.feature?.properties || !layer.setStyle) return;
+  layer.setStyle(styleFreeGridFeature(layer.feature.properties, layer.feature.properties.cell_key === freeGridSelectedKey));
+}
+
+function bindFreeGridFeature(feature, layer) {
+  const props = feature.properties || {};
+  if (props.cell_key) freeGridLayersByKey.set(props.cell_key, layer);
+  applyFreeGridLayerStyle(layer);
+  layer.on('click', event => {
+    if (currentMode !== 'cursor') return;
+    selectFreeGridCell(props.cell_key || null);
+    if (event.originalEvent) L.DomEvent.stopPropagation(event.originalEvent);
+  });
+  layer.bindPopup(freeGridPopupHTML(props));
+}
+
+function freeGridPopupHTML(props) {
+  return `<div style="font-family:'Plus Jakarta Sans',sans-serif;font-size:.8rem;min-width:150px;">
+    <strong>${props.cell_label || 'Cell'}</strong>
+    <div style="color:#64748b;font-size:.74rem;margin-top:.2rem;">${props.visited ? 'Visited' : 'Open'}</div>
+    ${props.visited_by ? `<div style="color:#3b8ab8;font-size:.72rem;margin-top:.15rem;">by ${props.visited_by}</div>` : ''}
+  </div>`;
+}
+
+function updateFreeGridPanel() {
+  const panel = document.getElementById('free-grid-panel');
+  if (!panel) return;
+  if (!FREE_GRID_ENABLED && !freeGridLayersByKey.size) {
+    panel.classList.add('hidden');
+    return;
+  }
+  panel.classList.remove('hidden');
+
+  setVal('grid-visited-count', freeGridProgress?.visited_cells ?? 0);
+  setVal('grid-remaining-count', freeGridProgress?.remaining_cells ?? 0);
+  setVal('grid-total-count', freeGridProgress?.total_cells ?? 0);
+
+  const labelEl = document.getElementById('grid-selected-label');
+  const statusEl = document.getElementById('grid-selected-status');
+  const btn = document.getElementById('btn-grid-visit');
+  const zoomBtn = document.getElementById('btn-grid-zoom');
+  const layer = freeGridSelectedKey ? freeGridLayersByKey.get(freeGridSelectedKey) : null;
+  const props = layer?.feature?.properties || null;
+
+  if (!props) {
+    if (labelEl) labelEl.textContent = 'No cell selected';
+    if (statusEl) statusEl.textContent = 'Use cursor mode and click a grid cell to mark it visited.';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Mark Cell Visited';
+    }
+    if (zoomBtn) zoomBtn.disabled = !freeGridLayersByKey.size;
+    return;
+  }
+
+  if (labelEl) labelEl.textContent = props.cell_label || 'Selected cell';
+  if (statusEl) {
+    statusEl.textContent = props.visited
+      ? `Visited${props.visited_by ? ` by ${props.visited_by}` : ''}${props.visited_at ? ` at ${props.visited_at}` : ''}`
+      : 'Selected cell is still open.';
+  }
+  if (btn) {
+    btn.disabled = Boolean(props.visited);
+    btn.textContent = props.visited ? 'Cell Already Visited' : 'Mark Cell Visited';
+  }
+  if (zoomBtn) zoomBtn.disabled = false;
+}
+
+function selectFreeGridCell(cellKey) {
+  if (freeGridSelectedKey === cellKey) return;
+  const prev = freeGridSelectedKey ? freeGridLayersByKey.get(freeGridSelectedKey) : null;
+  freeGridSelectedKey = cellKey;
+  if (prev) applyFreeGridLayerStyle(prev);
+  if (cellKey) {
+    const next = freeGridLayersByKey.get(cellKey);
+    if (next) {
+      applyFreeGridLayerStyle(next);
+      next.openPopup();
+    }
+  }
+  updateFreeGridPanel();
+}
+
+async function loadFreeGrid() {
+  if (!freeGridLayer) return;
+  try {
+    const resp = await fetch('/api/free-grid');
+    if (!resp.ok) return;
+    const data = await resp.json();
+
+    freeGridLayersByKey.clear();
+    freeGridLayer.clearLayers();
+    if (data.features?.length) freeGridLayer.addData(data);
+    freeGridProgress = data.progress || null;
+
+    if (freeGridSelectedKey && !freeGridLayersByKey.has(freeGridSelectedKey)) freeGridSelectedKey = null;
+    if (freeGridSelectedKey) {
+      const selected = freeGridLayersByKey.get(freeGridSelectedKey);
+      if (selected) applyFreeGridLayerStyle(selected);
+    }
+
+    if (!existingCount && data.features?.length) {
+      const bounds = freeGridLayer.getBounds();
+      if (bounds?.isValid?.()) {
+        map.fitBounds(bounds.pad(0.05), { maxZoom: 12, animate: false });
+      }
+    }
+    setFreeGridInteractive(currentMode === 'cursor');
+    updateFreeGridPanel();
+  } catch (err) {
+    console.error('Free grid load error:', err);
+  }
+}
+
+async function markSelectedGridVisited() {
+  if (!freeGridSelectedKey) return;
+  const btn = document.getElementById('btn-grid-visit');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
+  }
+  try {
+    const resp = await fetch('/api/free-grid/visit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cell_key: freeGridSelectedKey }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || 'Failed to mark cell visited');
+
+    const layer = freeGridLayersByKey.get(freeGridSelectedKey);
+    if (layer?.feature?.properties) {
+      layer.feature.properties.visited = true;
+      layer.feature.properties.visited_by = data.visited_by || WORKER_NAME;
+      layer.feature.properties.visited_at = data.visited_at || null;
+      layer.setPopupContent(freeGridPopupHTML(layer.feature.properties));
+      applyFreeGridLayerStyle(layer);
+    }
+    freeGridProgress = data.progress || freeGridProgress;
+    updateFreeGridPanel();
+  } catch (err) {
+    alert(err.message || 'Failed to mark cell visited');
+    updateFreeGridPanel();
+  }
+}
+
+function zoomToFreeGrid() {
+  if (!freeGridLayer) return;
+  const bounds = freeGridLayer.getBounds?.();
+  if (!bounds || !bounds.isValid?.()) return;
+  map.fitBounds(bounds.pad(0.05), { maxZoom: 13, animate: true });
 }
 
 // ── Basemaps ────────────────────────────────────────────────
@@ -156,6 +389,17 @@ function applyBasemap(id) {
   document.querySelectorAll('.bm-item').forEach(el => {
     el.classList.toggle('active', el.dataset.bmId === id);
   });
+  updateWandAvailabilityUi();
+}
+
+function updateWandAvailabilityUi() {
+  const btn = document.getElementById('btn-wand');
+  if (!btn) return;
+  const mappedId = FREE_TO_WAND_BASEMAP_ID[activeBmId] || null;
+  const isGoogle = activeBmId.startsWith('google_');
+  const eligible = wandAvailable && mappedId && wandBasemapIds.has(mappedId) && !isGoogle;
+  btn.style.display = eligible ? '' : 'none';
+  if (!eligible && currentMode === 'wand') setMode('cursor');
 }
 
 function buildBasemapPanel() {
@@ -210,16 +454,18 @@ function gotoCoords() {
 function setMode(mode) {
   if (activeDrawHandler)  { activeDrawHandler.disable(); activeDrawHandler = null; }
   if (deleteClickHandler) { map.off('click', deleteClickHandler); deleteClickHandler = null; }
+  if (wand && mode !== 'wand') wand.disable();
   if (drawMarker) { map.removeLayer(drawMarker); drawMarker = null; }
   drawStart = null;
 
   currentMode = mode;
   setVal('sb-mode', mode);
+  setFreeGridInteractive(mode === 'cursor');
 
-  ['btn-cursor','btn-rectangle','btn-point','btn-polygon','btn-delete'].forEach(id => {
+  ['btn-cursor','btn-rectangle','btn-point','btn-polygon','btn-wand','btn-delete'].forEach(id => {
     document.getElementById(id)?.classList.remove('active','active-danger');
   });
-  const modeToBtn = { cursor:'btn-cursor', rectangle:'btn-rectangle', point:'btn-point', stream:'btn-stream', polygon:'btn-polygon', delete:'btn-delete' };
+  const modeToBtn = { cursor:'btn-cursor', rectangle:'btn-rectangle', point:'btn-point', stream:'btn-stream', polygon:'btn-polygon', wand:'btn-wand', delete:'btn-delete' };
   const btn = document.getElementById(modeToBtn[mode] || 'btn-cursor');
   btn?.classList.add(mode === 'delete' ? 'active-danger' : 'active');
 
@@ -231,6 +477,13 @@ function setMode(mode) {
     startStreamDraw();
   } else if (mode === 'polygon') {
     startPolygonDraw();
+  } else if (mode === 'wand') {
+    if (document.getElementById('btn-wand')?.style.display === 'none') {
+      setVal('sb-mode', 'Wand unavailable for this basemap');
+      setMode('cursor');
+      return;
+    }
+    wand?.enable();
   } else if (mode === 'delete') {
     map.dragging.disable();
     deleteClickHandler = e => {
@@ -629,6 +882,34 @@ function confirmWithClass(classId) {
   }
 }
 
+async function saveWandLabel(geojson, classId, meta = {}) {
+  let targetClassId = classId;
+  if (isOtherClass(classId)) {
+    const resolvedId = await resolveOtherClassChoice();
+    if (!resolvedId) {
+      setVal('sb-mode', 'Wand: save cancelled');
+      return;
+    }
+    targetClassId = resolvedId;
+  }
+
+  const cls = CLASSES.find(c => c.id === targetClassId);
+  if (!cls) return;
+
+  const geoLayer = L.geoJSON(geojson);
+  const layer = geoLayer.getLayers().length === 1 ? geoLayer.getLayers()[0] : geoLayer;
+  styleLayer(layer, cls.color, true);
+  drawnItems.addLayer(layer);
+
+  const entry = { layer, classId: targetClassId, type: 'polygon', saved: false, label_id: null, basemap: activeBmName, meta };
+  pendingLabels.push(entry);
+  layer.bindPopup(popupHTML(cls, entry.basemap, true));
+  layer.on('click', () => { if (currentMode === 'delete') deleteLabel(entry); });
+
+  updateCounts();
+  await saveEntry(entry);
+}
+
 function styleLayer(layer, color, isPending) {
   if (layer.setStyle) {
     layer.setStyle({
@@ -829,6 +1110,8 @@ async function saveEntry(entry, options = {}) {
         class_id: entry.classId,
         tile_size_m: null,
         basemap: entry.basemap,
+        source: entry.meta?.source,
+        sam_score: entry.meta?.score,
       }),
     });
     if (!resp.ok) return;
@@ -907,6 +1190,7 @@ function onKeyDown(e) {
   if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
 
   const pickerOpen = document.getElementById('class-picker-overlay').style.display !== 'none';
+  if (currentMode === 'wand' && wand?.active && wand.pending) return;
 
   const digitMatch = /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
   if (digitMatch) {
@@ -926,6 +1210,7 @@ function onKeyDown(e) {
   else if (k === 'o')   setMode('point');
   else if (k === 't')   setMode('stream');
   else if (k === 'p')   setMode('polygon');
+  else if (k === 'w')   setMode('wand');
   else if (k === 'd')   deleteSelected();
   else if (k === 'b')   toggleBasemapPanel();
   else if (k === 'g')   toggleGoto();
@@ -938,3 +1223,7 @@ function onKeyDown(e) {
 setInterval(() => {
   if (pendingLabels.some(e => !e.saved)) saveAllPending();
 }, 120_000);
+
+setInterval(() => {
+  if (FREE_GRID_ENABLED) loadFreeGrid();
+}, 60_000);

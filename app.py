@@ -8,18 +8,55 @@ import os
 import io
 import json
 import uuid
+import base64
+import math
+import tempfile
 import traceback
+import socket
+import warnings
 from pathlib import Path
 from datetime import datetime
 
+from PIL import Image
 from flask import (Flask, render_template, request, jsonify, redirect,
                    url_for, session, send_file, abort, flash)
+from werkzeug.serving import is_running_from_reloader
 
 import database as db
 import image_utils as iu
 import export_utils as eu
 
-# ── App Setup ─────────────────────────────────────────────────────────────────
+
+def _configure_warning_filters():
+    """Silence known third-party startup warnings that don't affect runtime."""
+    warnings.filterwarnings(
+        "ignore",
+        message=r"Importing from timm\.models\.layers is deprecated, please import via timm\.layers",
+        category=FutureWarning,
+    )
+    warnings.filterwarnings(
+        "ignore",
+        message=r"Importing from timm\.models\.registry is deprecated, please import via timm\.models",
+        category=FutureWarning,
+    )
+    warnings.filterwarnings(
+        "ignore",
+        message=r"Overwriting tiny_vit_.* in registry with mobile_sam\.modeling\.tiny_vit_sam\..*",
+        category=UserWarning,
+    )
+
+
+_configure_warning_filters()
+
+from sam import SAMConfig, WandService
+from sam_routes import make_wand_blueprint
+
+try:
+    import geopandas as gpd
+except ImportError:
+    gpd = None
+
+#===================== APP SETUP ===================
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "awi-pfl-secret-change-in-production")
@@ -30,7 +67,8 @@ BASE_DIR    = Path(__file__).resolve().parent
 UPLOAD_DIR  = BASE_DIR / "uploads"
 PREVIEW_DIR = BASE_DIR / "previews"
 EXPORT_DIR  = BASE_DIR / "exports"
-for d in (UPLOAD_DIR, PREVIEW_DIR, EXPORT_DIR):
+EXAMPLE_DIR = BASE_DIR / "class_examples"
+for d in (UPLOAD_DIR, PREVIEW_DIR, EXPORT_DIR, EXAMPLE_DIR):
     d.mkdir(exist_ok=True)
 
 # Initialise DB on startup
@@ -38,10 +76,134 @@ with app.app_context():
     db.init_db()
 
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
+def _default_rgb_bands(img):
+    band_count = max(int(img.get("band_count") or 0), 1)
+    green = 2 if band_count > 1 else 1
+    blue = 3 if band_count > 2 else 1
+    return (1, green, blue)
+
+
+def _native_zoom_for_image(img):
+    width = max(int(img.get("width") or 0), 1)
+    height = max(int(img.get("height") or 0), 1)
+    west = float(img.get("wgs84_west") or 0.0)
+    east = float(img.get("wgs84_east") or 0.0)
+    south = max(float(img.get("wgs84_south") or 0.0), -85.05112878)
+    north = min(float(img.get("wgs84_north") or 0.0), 85.05112878)
+    if east == west or north == south:
+        return 0
+    merc_x = lambda lon: math.radians(lon) * 6378137.0
+    merc_y = lambda lat: 6378137.0 * math.log(math.tan(math.pi / 4 + math.radians(lat) / 2))
+    mpp_x = abs(merc_x(east) - merc_x(west)) / width
+    mpp_y = abs(merc_y(north) - merc_y(south)) / height
+    center_lat = max(min((south + north) / 2, 85.05112878), -85.05112878)
+    world_mpp = 156543.03392804097 * max(math.cos(math.radians(center_lat)), 1e-6)
+    return max(0, int(round(math.log2(world_mpp / max(mpp_x, mpp_y, 1e-9)))))
+
+
+def resolve_image(image_id: int) -> dict | None:
+    """Return the source path and render settings for an uploaded image."""
+    img = db.get_image(image_id)
+    if not img or not img.get("filepath") or img["filepath"] == "free_label":
+        return None
+    return {
+        "path": str(Path(img["filepath"]).resolve()),
+        "bands": _default_rgb_bands(img),
+        "stretch": (2.0, 98.0),
+        "native_zoom": _native_zoom_for_image(img),
+        "width": int(img.get("width") or 0),
+        "height": int(img.get("height") or 0),
+        "wgs84_west": float(img.get("wgs84_west") or 0.0),
+        "wgs84_south": float(img.get("wgs84_south") or 0.0),
+        "wgs84_east": float(img.get("wgs84_east") or 0.0),
+        "wgs84_north": float(img.get("wgs84_north") or 0.0),
+    }
+
+
+def _sam_config_from_settings(settings):
+    use_gpu = _cfg_bool(settings.get("sam_use_gpu"), True)
+    gpu_index = max(0, _cfg_int(settings.get("sam_gpu_index"), 0))
+    return SAMConfig(
+        enabled=app.config.get("SAM_ENABLED", True),
+        model_dir=Path(app.config.get("SAM_MODEL_DIR", "models/sam")),
+        cache_dir=Path(app.config.get("SAM_CACHE_DIR", "cache/embeddings")),
+        cache_max_gb=max(0.1, _cfg_float(settings.get("sam_cache_max_gb"), 5.0)),
+        device=f"cuda:{gpu_index}" if use_gpu else "cpu",
+        backend="torch",
+        encoder="mobile_sam",
+    )
+# helpers
 
 def cfg():
     return db.get_config()
+
+
+def _cfg_bool(value, default=False):
+    if value is None or value == "":
+        return default
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _cfg_int(value, default=0):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _cfg_float(value, default=0.0):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+sam_cfg = _sam_config_from_settings(cfg())
+wand = WandService(sam_cfg)
+app.register_blueprint(make_wand_blueprint(wand, resolve_image))
+sam_status = wand.status()
+app.logger.info("SAM wand   -> %s", sam_status.get("resolved_device", "disabled"))
+
+
+
+
+
+def get_lan_ip():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def print_startup_banner():
+    lan_ip = get_lan_ip()
+    sam_enabled = bool(sam_status.get("enabled"))
+    sam_summary = sam_status.get("resolved_device", "disabled") if sam_enabled else "unavailable"
+    lines = [
+        "",
+        "═" * 60,
+        "  AWI PermafrostLabel",
+        "  Admin  → http://localhost:5000/admin",
+        "  Worker → http://localhost:5000/worker",
+        f"  Share  → http://{lan_ip}:5000/admin",
+        f"  Share  → http://{lan_ip}:5000/worker",
+        f"  SAM    → {sam_summary}",
+    ]
+    if sam_status.get("note"):
+        lines.append(f"  Note   → {sam_status['note']}")
+    elif sam_status.get("reason"):
+        lines.append(f"  Note   → {sam_status['reason']}")
+    lines.extend([
+        "  Multi-user: threaded=True (up to ~8 concurrent workers)",
+        "  Production: gunicorn -w 4 --bind 0.0.0.0:5000 app:app",
+        "═" * 60,
+        "",
+    ])
+    print("\n".join(lines), flush=True)
 
 
 def require_admin():
@@ -54,6 +216,155 @@ def require_worker():
     if not session.get("worker_name"):
         return redirect(url_for("worker_login"))
     return None
+
+
+def _parse_bands(value):
+    if isinstance(value, (list, tuple)):
+        vals = [int(v) for v in value[:3]]
+        return tuple(vals) if vals else (1, 2, 3)
+    if isinstance(value, str):
+        parts = [p.strip() for p in value.split(",") if p.strip()]
+        vals = [int(v) for v in parts[:3]]
+        return tuple(vals) if vals else (1, 2, 3)
+    return (1, 2, 3)
+
+
+def _serialize_class_example(row):
+    if not row:
+        return None
+    item = dict(row)
+    item["image_url"] = url_for("api_class_example_file", example_id=item["id"])
+    item["source_type"] = item.get("source_type") or "image"
+    try:
+        item["bands"] = json.loads(item.get("bands") or "[1,2,3]")
+    except Exception:
+        item["bands"] = [1, 2, 3]
+    return item
+
+
+def _save_class_example_bytes(class_id, image_bytes):
+    out_path = EXAMPLE_DIR / f"class_{class_id}_{uuid.uuid4().hex}.png"
+    Path(out_path).write_bytes(image_bytes)
+    return str(out_path)
+
+
+def _save_class_example_crop(class_id, image_id, crop, bands):
+    img = db.get_image(image_id)
+    if not img or not img.get("filepath") or img["filepath"] == "free_label":
+        raise ValueError("A valid uploaded image is required")
+
+    max_px = int(db.get_config().get("max_preview_px", 3000))
+    png_bytes = iu.render_preview(img["filepath"], bands=bands, max_px=max_px)
+
+    with Image.open(io.BytesIO(png_bytes)) as preview_img:
+        preview_img = preview_img.convert("RGB")
+        width, height = preview_img.size
+
+        x = int(crop.get("x", 0))
+        y = int(crop.get("y", 0))
+        size = int(crop.get("size", 0))
+
+        if size < 16:
+            raise ValueError("Selection is too small")
+        if x < 0 or y < 0 or x + size > width or y + size > height:
+            raise ValueError("Selection is outside the preview")
+
+        excerpt = preview_img.crop((x, y, x + size, y + size))
+        resample = getattr(Image, "Resampling", Image).LANCZOS
+        excerpt = excerpt.resize((256, 256), resample)
+
+        out_path = EXAMPLE_DIR / f"class_{class_id}_{uuid.uuid4().hex}.png"
+        excerpt.save(out_path, format="PNG")
+        return str(out_path)
+
+
+def _load_uploaded_vector(upload):
+    """
+    read path and return gdf for grid file upload (guided free label)
+
+    Args:
+        - upload: Path 
+
+    returns:
+        - gdf: GeoDataFrame of grid
+        - crs: CRS of uploaded grid
+    """
+    
+    if gpd is None:
+        raise RuntimeError("geopandas is required for free-label grid uploads")
+    if not upload or not upload.filename:
+        raise ValueError("Grid file is required")
+
+    suffix = Path(upload.filename).suffix or ".dat"
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+            upload.save(tmp.name)
+            tmp_path = tmp.name
+        gdf = gpd.read_file(tmp_path)
+    finally:
+        if tmp_path:
+            Path(tmp_path).unlink(missing_ok=True)
+
+    if gdf is None or gdf.empty:
+        raise ValueError("Uploaded grid layer is empty")
+
+    gdf = gdf[gdf.geometry.notnull()].copy()
+    if gdf.empty:
+        raise ValueError("Uploaded grid layer does not contain geometries")
+
+    geom_types = {str(gt) for gt in gdf.geom_type.dropna().unique().tolist()}
+    invalid = sorted(gt for gt in geom_types if gt not in {"Polygon", "MultiPolygon"})
+    if invalid:
+        raise ValueError(f"Grid layer must contain polygons only, found: {', '.join(invalid)}")
+
+    if gdf.crs is None:
+        gdf = gdf.set_crs("EPSG:4326")
+        source_crs = "EPSG:4326"
+    else:
+        source_crs = str(gdf.crs)
+
+    return gdf, source_crs
+
+
+def _grid_columns_from_gdf(gdf):
+    return [str(col) for col in gdf.columns if col != gdf.geometry.name]
+
+
+def _build_free_grid_cells(gdf, id_column=None):
+    gdf_wgs84 = gdf.to_crs("EPSG:4326")
+    cells = []
+    used_labels = set()
+
+    for idx, row in gdf_wgs84.reset_index(drop=True).iterrows():
+        geom = row.geometry
+        if geom is None or geom.is_empty:
+            continue
+
+        if id_column:
+            raw_label = row.get(id_column)
+            label = str(raw_label).strip() if raw_label is not None else ""
+        else:
+            label = ""
+        if not label:
+            label = f"Cell {idx + 1:04d}"
+
+        unique_label = label
+        suffix = 2
+        while unique_label in used_labels:
+            unique_label = f"{label} ({suffix})"
+            suffix += 1
+        used_labels.add(unique_label)
+
+        cells.append({
+            "cell_key": uuid.uuid4().hex,
+            "cell_label": unique_label,
+            "geojson": json.dumps(geom.__geo_interface__),
+        })
+
+    if not cells:
+        raise ValueError("Uploaded grid layer does not contain usable polygon features")
+    return cells
 
 
 
@@ -220,7 +531,7 @@ def admin_classes():
     if request.method == "POST":
         action = request.form.get("action")
         if action in ("create", "update"):
-            db.upsert_class({
+            class_id = db.upsert_class({
                 "id":          request.form.get("class_id") or None,
                 "number":      int(request.form["number"]),
                 "name":        request.form["name"],
@@ -230,13 +541,41 @@ def admin_classes():
                 "sort_order":  int(request.form.get("sort_order", 0)),
             })
             flash("Class saved", "success")
+            return redirect(url_for("admin_classes", edit_class_id=class_id))
         elif action == "delete":
             db.delete_class(int(request.form["class_id"]))
             flash("Class deleted", "success")
-        return redirect(url_for("admin_classes"))
+            return redirect(url_for("admin_classes"))
 
+    edit_class_id = request.args.get("edit_class_id", type=int)
     classes = db.get_classes(active_only=False)
-    return render_template("admin_classes.html", cfg=cfg(), classes=classes)
+    selected_class = next((c for c in classes if c["id"] == edit_class_id), None)
+    return render_template(
+        "admin_classes.html",
+        cfg=cfg(),
+        classes=classes,
+        selected_class=selected_class,
+        edit_class_id=edit_class_id,
+    )
+
+
+@app.route("/admin/classes/<int:class_id>/examples")
+def admin_class_examples(class_id):
+    redir = require_admin()
+    if redir: return redir
+
+    class_row = next((c for c in db.get_classes(active_only=False) if c["id"] == class_id), None)
+    if not class_row:
+        abort(404)
+
+    images = db.get_images()
+    return render_template(
+        "admin_class_examples.html",
+        cfg=cfg(),
+        class_row=class_row,
+        images=images,
+        max_examples=6,
+    )
 
 
 # ── Config ────────────────────────────────────────────────────────────────────
@@ -248,13 +587,82 @@ def admin_config():
 
     if request.method == "POST":
         keys = ["app_name","app_subtitle","organization","logo_url",
-                "admin_token","max_preview_px","default_tile_size_m","contact_email"]
+                "admin_token","max_preview_px","default_tile_size_m","contact_email",
+                "sam_cache_max_gb","sam_gpu_index"]
         data = {k: request.form.get(k, "") for k in keys}
+        data["sam_use_gpu"] = "1" if request.form.get("sam_use_gpu") else "0"
         db.set_config_bulk(data)
+        wand.reconfigure(_sam_config_from_settings(cfg()))
         flash("Configuration saved", "success")
         return redirect(url_for("admin_config"))
 
     return render_template("admin_config.html", cfg=cfg())
+
+
+@app.route("/admin/free-label", methods=["GET"])
+def admin_free_label():
+    redir = require_admin()
+    if redir: return redir
+    grid_meta = db.get_free_label_grid_meta()
+    grid_progress = db.get_free_label_progress()
+    return render_template("admin_free_label.html", cfg=cfg(),
+                           grid_meta=grid_meta, grid_progress=grid_progress)
+
+
+@app.route("/admin/free-label/inspect", methods=["POST"])
+def admin_free_label_inspect():
+    redir = require_admin()
+    if redir: return redir
+
+    upload = request.files.get("grid")
+    try:
+        gdf, source_crs = _load_uploaded_vector(upload)
+        return jsonify({
+            "columns": _grid_columns_from_gdf(gdf),
+            "feature_count": int(len(gdf.index)),
+            "source_crs": source_crs,
+            "filename": upload.filename,
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/admin/free-label/upload", methods=["POST"])
+def admin_free_label_upload():
+    redir = require_admin()
+    if redir: return redir
+
+    upload = request.files.get("grid")
+    id_column = (request.form.get("id_column") or "").strip()
+    try:
+        gdf, source_crs = _load_uploaded_vector(upload)
+        columns = _grid_columns_from_gdf(gdf)
+        if id_column and id_column not in columns:
+            raise ValueError("Selected ID column does not exist in the uploaded grid")
+
+        cells = _build_free_grid_cells(gdf, id_column=id_column or None)
+        db.replace_free_label_grid({
+            "name": Path(upload.filename or "grid").stem,
+            "id_column": id_column,
+            "source_crs": source_crs,
+            "feature_count": len(cells),
+            "uploaded_at": datetime.utcnow().isoformat(timespec="seconds"),
+            "uploaded_filename": upload.filename or "",
+        }, cells)
+        flash(f"Free-label grid loaded with {len(cells)} cells", "success")
+    except Exception as e:
+        flash(f"Grid upload failed: {e}", "error")
+
+    return redirect(url_for("admin_free_label"))
+
+
+@app.route("/admin/free-label/clear", methods=["POST"])
+def admin_free_label_clear():
+    redir = require_admin()
+    if redir: return redir
+    db.clear_free_label_grid()
+    flash("Free-label grid cleared", "success")
+    return redirect(url_for("admin_free_label"))
 
 
 # ── Admin Export ──────────────────────────────────────────────────────────────
@@ -365,8 +773,10 @@ def worker_free_label():
     classes = db.get_classes()
     worker  = session["worker_name"]
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    grid_meta = db.get_free_label_grid_meta()
     return render_template("worker_free_label.html", cfg=cfg(),
-                           classes=classes, worker=worker, now=now)
+                           classes=classes, worker=worker, now=now,
+                           grid_meta=grid_meta)
 
 
 # ── Help ──────────────────────────────────────────────────────────────────────
@@ -422,6 +832,98 @@ def api_meta(image_id):
     return jsonify(img)
 
 
+@app.route("/api/classes/<int:class_id>/examples", methods=["GET", "POST"])
+def api_class_examples(class_id):
+    if request.method == "GET":
+        if not session.get("is_admin") and not session.get("worker_name"):
+            return jsonify({"error": "Login required"}), 401
+        return jsonify([
+            _serialize_class_example(row)
+            for row in db.get_class_examples(class_id)
+        ])
+
+    if not session.get("is_admin"):
+        return jsonify({"error": "Admin login required"}), 401
+
+    data = request.get_json(silent=True) or {}
+    image_id = int(data.get("image_id") or 0) or None
+    bands = _parse_bands(data.get("bands") or [1, 2, 3])
+    crop = data.get("crop") or {}
+    example_id = data.get("example_id")
+    source_type = (data.get("source") or "image").strip().lower()
+
+    try:
+        if source_type == "basemap":
+            image_data = data.get("image_data") or data.get("file")
+            if not image_data:
+                raise ValueError("Basemap image data is required")
+            if "," in image_data:
+                image_data = image_data.split(",", 1)[1]
+            png_bytes = base64.b64decode(image_data)
+            example_path = _save_class_example_bytes(class_id, png_bytes)
+            image_id = None
+        else:
+            if not image_id:
+                raise ValueError("A valid uploaded image is required")
+            example_path = _save_class_example_crop(class_id, image_id, crop, bands)
+
+        if example_id:
+            existing = db.get_class_example(int(example_id))
+            if not existing:
+                return jsonify({"error": "Example not found"}), 404
+            old_path = existing.get("example_path")
+            db.update_class_example(
+                int(example_id),
+                class_id,
+                image_id,
+                example_path,
+                json.dumps(list(bands)),
+                source_type,
+            )
+            if old_path and old_path != example_path:
+                Path(old_path).unlink(missing_ok=True)
+            return jsonify(_serialize_class_example(db.get_class_example(int(example_id)))), 200
+
+        new_example_id = db.add_class_example(
+            class_id=class_id,
+            image_id=image_id,
+            example_path=example_path,
+            bands_json=json.dumps(list(bands)),
+            source_type=source_type,
+        )
+        return jsonify(_serialize_class_example(db.get_class_example(new_example_id))), 201
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/api/class-examples/<int:example_id>/file")
+def api_class_example_file(example_id):
+    if not session.get("is_admin") and not session.get("worker_name"):
+        abort(401)
+
+    row = db.get_class_example(example_id)
+    if not row:
+        abort(404)
+
+    return send_file(row["example_path"], mimetype="image/png")
+
+
+@app.route("/api/class-examples/<int:example_id>", methods=["DELETE"])
+def api_delete_class_example(example_id):
+    if not session.get("is_admin"):
+        return jsonify({"error": "Admin login required"}), 401
+
+    row = db.get_class_example(example_id)
+    if not row:
+        return jsonify({"error": "Example not found"}), 404
+
+    deleted = db.delete_class_example(example_id)
+    if deleted and deleted.get("example_path"):
+        Path(deleted["example_path"]).unlink(missing_ok=True)
+
+    return jsonify({"status": "deleted"})
+
+
 @app.route("/api/labels", methods=["GET"])
 def api_get_labels():
     image_id = request.args.get("image_id", type=int)
@@ -444,6 +946,8 @@ def api_add_label():
             class_id    = data.get("class_id"),
             tile_size_m = data.get("tile_size_m"),
             basemap     = data.get("basemap"),
+            source      = data.get("source", "manual"),
+            sam_score   = data.get("sam_score"),
         )
         return jsonify({"id": label_id, "status": "created"}), 201
     except Exception as e:
@@ -604,6 +1108,63 @@ def api_classes():
     return jsonify(db.get_classes())
 
 
+@app.route("/api/free-grid")
+def api_free_grid():
+    meta = db.get_free_label_grid_meta()
+    progress = db.get_free_label_progress()
+    cells = db.get_free_label_cells()
+
+    features = []
+    for cell in cells:
+        try:
+            geometry = json.loads(cell["geojson"])
+        except Exception:
+            continue
+        features.append({
+            "type": "Feature",
+            "geometry": geometry,
+            "properties": {
+                "cell_key": cell["cell_key"],
+                "cell_label": cell["cell_label"],
+                "visited": bool(cell.get("visited")),
+                "visited_by": cell.get("visited_by"),
+                "visited_at": cell.get("visited_at"),
+            }
+        })
+
+    return jsonify({
+        "type": "FeatureCollection",
+        "features": features,
+        "meta": meta,
+        "progress": progress,
+    })
+
+
+@app.route("/api/free-grid/visit", methods=["POST"])
+def api_free_grid_visit():
+    if not session.get("worker_name"):
+        return jsonify({"error": "Worker login required"}), 401
+
+    payload = request.get_json(silent=True) or {}
+    cell_key = (payload.get("cell_key") or "").strip()
+    if not cell_key:
+        return jsonify({"error": "cell_key is required"}), 400
+
+    cell = db.mark_free_label_cell_visited(cell_key, session["worker_name"])
+    if not cell:
+        return jsonify({"error": "Cell not found"}), 404
+
+    return jsonify({
+        "status": "visited",
+        "cell_key": cell["cell_key"],
+        "cell_label": cell["cell_label"],
+        "visited": bool(cell.get("visited")),
+        "visited_by": cell.get("visited_by"),
+        "visited_at": cell.get("visited_at"),
+        "progress": db.get_free_label_progress(),
+    })
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 #  SHARED EXPORT LOGIC
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -663,11 +1224,7 @@ def admin_reopen_image(image_id):
 
 
 if __name__ == "__main__":
-    print("\n" + "═"*60)
-    print("  AWI PermafrostLabel")
-    print("  Admin  → http://localhost:5000/admin")
-    print("  Worker → http://localhost:5000/worker")
-    print("  Multi-user: threaded=True (up to ~8 concurrent workers)")
-    print("  Production: gunicorn -w 4 --bind 0.0.0.0:5000 app:app")
-    print("═"*60 + "\n")
-    app.run(host="0.0.0.0", port=5000, debug=True, threaded=True)
+    use_reloader = True
+    if not use_reloader or is_running_from_reloader():
+        print_startup_banner()
+    app.run(host="0.0.0.0", port=5000, debug=True, threaded=True, use_reloader=use_reloader)

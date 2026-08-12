@@ -145,6 +145,9 @@ All settings are editable via **Admin → Configuration** or by editing `labelle
 | `admin_token` | `awi-admin-2024` | Admin portal password |
 | `max_preview_px` | `3000` | Max preview resolution |
 | `default_tile_size_m` | `100` | Default grid tile size |
+| `sam_cache_max_gb` | `5.0` | SAM embedding cache size |
+| `sam_use_gpu` | `1` | Use GPU for SAM when available |
+| `sam_gpu_index` | `0` | GPU device index for SAM |
 
 ---
 

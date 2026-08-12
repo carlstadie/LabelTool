@@ -29,7 +29,7 @@ your system alone.
 curl -fsSL https://pixi.sh/install.sh | bash      # Windows: iwr -useb https://pixi.sh/install.ps1 | iex
 
 # 2. get the code and build the environment
-git clone <repository-url> LabelTool
+git clone [<repository-url> ](https://github.com/carlstadie/LabelTool.git) LabelTool
 cd LabelTool
 pixi install
 

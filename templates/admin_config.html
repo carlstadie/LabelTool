@@ -60,7 +60,7 @@
               <option value="1" {% if cfg.sam_use_gpu in ['1', 1, True] %}selected{% endif %}>Yes</option>
               <option value="0" {% if cfg.sam_use_gpu in ['0', 0, False] %}selected{% endif %}>No</option>
             </select>
-            <div class="form-hint">Choose CPU-only mode if CUDA is unavailable</div>
+            <div class="form-hint">Uses NVIDIA (CUDA) or AMD (ROCm), whichever this machine has. Choose CPU-only mode if neither is available.</div>
           </div>
           <div class="form-group">
             <label class="form-label">GPU Index</label>

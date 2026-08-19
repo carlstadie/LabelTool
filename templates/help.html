@@ -208,6 +208,23 @@ pixi install</code></pre>
           If the project folder sits on a UNC path like <code>\\smb.institute.de\projects\…</code>, you'll get a cryptic numpy DLL error at startup. Windows refuses to load native libraries over SMB. Put the project on a local drive (<code>C:\LabelTool</code>) and it works. Your imagery can live wherever you like — it's the environment that has to be local.
         </div>
 
+        <div class="callout">
+          <strong>Got an AMD graphics card? Use the ROCm environment.</strong>
+          The default install is CPU-only. On Linux with an AMD GPU, build the <code>rocm</code> environment once — it swaps in AMD's build of PyTorch (a ~3 GB download) and makes the magic wand several times faster on the first click of each area:
+          <pre style="margin-top:.5rem;">pixi install -e rocm
+pixi run -e rocm rocm-info     # should print cuda.is_available True and your card's name
+pixi run -e rocm selftest      # times a real wand round trip on the GPU
+pixi run -e rocm start</pre>
+          Everything is the same afterwards, you just prefix commands with <code>-e rocm</code>. Two things it needs from the machine: the <code>amdgpu</code> kernel driver loaded, and your user able to read <code>/dev/kfd</code> and <code>/dev/dri/renderD*</code> — on most distributions that means being in the <code>video</code> and <code>render</code> groups. You do <em>not</em> need a system-wide ROCm installation; the wheels carry their own.
+          <br><br>
+          <br><br>
+          <strong>Expect the very first click to be slow.</strong> ROCm compiles and tunes its kernels the first time it runs a model, which can take ten seconds or more, then caches the result in <code>~/.cache/miopen</code> and settles down after a run or two. Run <code>pixi run -e rocm selftest</code> once before you hand the tool to labellers and nobody ever sees it. After that, expect around 150 ms per encode where the CPU takes about 600 ms.
+          <br><br>
+          If <code>rocm-info</code> prints <code>cuda.is_available False</code>, check that <code>rocminfo</code> sees the card at all, then compare the <code>gfx</code> name it reports against the architecture list <code>rocm-info</code> prints. If your card isn't in that list, point ROCm at the nearest supported one: <code>HSA_OVERRIDE_GFX_VERSION=11.0.0 pixi run -e rocm start</code>. Run the selftest with the same prefix first — if the area ratio comes back near 1.0, the override is safe to keep.
+          <br><br>
+          NVIDIA cards need none of this on a DGX-style machine with CUDA already set up; and if the GPU misbehaves for any reason, set <strong>Use GPU</strong> to <em>No</em> in the configuration and everything still works on the CPU.
+        </div>
+
         <div class="callout warn">
           <strong>On a Mac?</strong>
           The manifest currently lists <code>win-64</code> and <code>linux-64</code> only, so <code>pixi install</code> will refuse to solve on Apple silicon. Add the platform once with <code>pixi project platform add osx-arm64</code> (or <code>osx-64</code> on Intel) and it will resolve but bear in mind nobody has tested that combination yet.
@@ -244,7 +261,8 @@ pixi install</code></pre>
           <thead><tr><th>Command</th><th>What it does</th></tr></thead>
           <tbody>
             <tr><td><code>pixi run selftest</code></td><td>End-to-end magic wand check: resolves the backend and device, times a cold encode, a warm cache hit and a click-to-polygon round trip, and validates the mask geometry against a synthetic shape. Run it after any environment change, and before a field campaign.</td></tr>
-            <tr><td><code>pixi run selftest-cpu</code></td><td>The same check, forced onto the CPU/ONNX path regardless of what auto-detection would pick. Useful for reproducing a laptop problem on a GPU machine.</td></tr>
+            <tr><td><code>pixi run selftest-cpu</code></td><td>The same check, forced onto the CPU regardless of what hardware is present. Useful for reproducing a laptop problem on a GPU machine, and for confirming the fallback works before you tell someone to set <em>Use GPU</em> to <em>No</em>.</td></tr>
+            <tr><td><code>pixi run -e rocm rocm-info</code></td><td>AMD machines only. Prints whether PyTorch can see the GPU, which card it found, and which architectures the build supports. The first thing to run if the wand seems slow on an AMD box.</td></tr>
           </tbody>
         </table>
         <p style="margin-top:.5rem;font-size:.85rem;color:var(--gray-600);">A healthy selftest reports a cold encode of roughly a second on a laptop CPU, a warm cache hit in single-digit milliseconds, and an area ratio near 1.0. If cold encode is under a second, the wand will feel instant to a labeller.</p>
@@ -296,7 +314,7 @@ pixi install</code></pre>
             <tr><td><code>max_preview_px</code></td><td>Largest generated preview dimension</td><td>3000 is a good default; lower it on weak hardware</td></tr>
             <tr><td><code>default_tile_size_m</code></td><td>Starting tile-grid size for workers</td><td>100 m, then tune to your feature size</td></tr>
             <tr><td><code>sam_cache_max_gb</code></td><td>Disk budget for cached SAM embeddings</td><td>Raise it for bigger teams or bigger images</td></tr>
-            <tr><td><code>sam_use_gpu</code></td><td>Use CUDA for the wand</td><td>Set to <em>No</em> on CPU-only machines, or every request logs a warning</td></tr>
+            <tr><td><code>sam_use_gpu</code></td><td>Use the GPU for the wand — NVIDIA (CUDA) or AMD (ROCm), whichever the machine has</td><td>Set to <em>No</em> on CPU-only machines, or every request logs a warning</td></tr>
             <tr><td><code>sam_gpu_index</code></td><td>Which GPU to use</td><td>0, unless you're sharing a multi-GPU node</td></tr>
           </tbody>
         </table>
@@ -615,8 +633,9 @@ pixi install</code></pre>
         <h4 style="margin-top:1rem;">The wand button isn't there</h4>
         <p>The model file is missing. Check that <code>models/sam/mobile_sam.pt</code> exists; if not, re-run the download from the install section. Everything else works fine without it.</p>
 
-        <h4 style="margin-top:1rem;">A startup message says CUDA isn't available</h4>
+        <h4 style="margin-top:1rem;">A startup message says no CUDA/ROCm device is available</h4>
         <p>That's fine — the wand falls back to CPU automatically and still works, just a little slower on the first click. If the machine genuinely has no GPU, set <code>sam_use_gpu</code> to <em>No</em> in the configuration to stop the message repeating.</p>
+        <p style="margin-top:.5rem;">If the machine <em>does</em> have an AMD card and you expected it to be used, two things are worth checking. First, that you started the app with <code>pixi run -e rocm start</code> — the default environment is CPU-only whatever hardware is present. Second, run <code>pixi run -e rocm rocm-info</code>: if it can't see the card at all, it's usually permissions on <code>/dev/kfd</code> and <code>/dev/dri/renderD*</code> (add yourself to the <code>video</code> and <code>render</code> groups, then log out and back in), and on integrated Radeon graphics it may need the <code>HSA_OVERRIDE_GFX_VERSION</code> workaround described in the install section.</p>
 
         <h4 style="margin-top:1rem;">A label stays dashed</h4>
         <p>It hasn't reached the server. Press <span class="help-kbd">S</span> to retry. If it stays dashed, check your connection to the server before drawing anything else — don't keep labelling into a void.</p>
@@ -654,7 +673,13 @@ source venv/bin/activate        # Windows: venv\Scripts\activate
 # 2. Install dependencies
 pip install -r requirements.txt
 
-# 3. Get the SAM weights (optional — enables the magic wand)
+# 3. Optional — the magic wand. Needs PyTorch, which requirements.txt
+#    deliberately leaves out because the right build depends on your hardware.
+pip install torch                                                  # CPU
+# pip install torch --index-url https://download.pytorch.org/whl/rocm7.1   # AMD (Linux)
+# pip install torch --index-url https://download.pytorch.org/whl/cu130     # NVIDIA
+pip install timm git+https://github.com/ChaoningZhang/MobileSAM.git
+
 mkdir -p models/sam
 curl -L -o models/sam/mobile_sam.pt \
   https://raw.githubusercontent.com/ChaoningZhang/MobileSAM/master/weights/mobile_sam.pt

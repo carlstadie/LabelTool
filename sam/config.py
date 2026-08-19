@@ -19,17 +19,21 @@ class SAMConfig:
 
     # --- model / runtime --------------------------------------------------
     backend: str = "auto"
-    """auto | onnx | torch.  auto -> torch when CUDA is usable, else onnx."""
+    """auto | onnx | torch.  auto -> torch when a GPU is usable, else onnx."""
 
     encoder: str = "auto"
     """auto | mobile_sam | vit_b | vit_l | vit_h.
-    auto -> vit_h on CUDA, mobile_sam on CPU."""
+    auto -> vit_h on a GPU, mobile_sam on CPU."""
 
     device: str = "auto"
-    """auto | cpu | cuda | cuda:N"""
+    """auto | cpu | cuda | cuda:N.
+
+    'cuda' covers AMD too: a ROCm build of torch exposes its GPUs through the
+    torch.cuda API and the same cuda:N strings. There is no separate 'rocm'
+    spelling to configure."""
 
     strict_device: bool = False
-    """If True, raise at startup when a CUDA device was requested but the
+    """If True, raise at startup when a GPU device was requested but the
     runtime silently fell back to CPU. Recommended on the DGX."""
 
     model_dir: Path = Path("models/sam")
@@ -86,12 +90,12 @@ class SAMConfig:
     # --- concurrency ------------------------------------------------------
     encode_workers: int = 0
     """0 = derive from device: 1 on CPU (serialise, don't thrash cores),
-    2 on CUDA (keep the device fed)."""
+    2 on a GPU (keep the device fed)."""
 
-    def resolved_encode_workers(self, on_cuda: bool) -> int:
+    def resolved_encode_workers(self, on_gpu: bool) -> int:
         if self.encode_workers > 0:
             return self.encode_workers
-        return 2 if on_cuda else 1
+        return 2 if on_gpu else 1
 
 
 # Basemap registry used by the free-labelling wand. Mirror whatever your

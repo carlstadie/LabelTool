@@ -49,6 +49,44 @@ that download fails, the app still starts — it just hides the magic wand butto
 The terminal prints the LAN address to hand out to other people — send them that, not
 `localhost`. Leave that window open; it *is* the server.
 
+### AMD GPUs (ROCm)
+
+The default environment runs the magic wand on the CPU, which is usable but makes the first
+click on each area take about a second. On Linux with an AMD card, build the `rocm`
+environment instead — it swaps in AMD's build of PyTorch (~3 GB):
+
+```bash
+pixi install -e rocm
+pixi run -e rocm rocm-info    # should print cuda.is_available True and your card's name
+pixi run -e rocm selftest     # times a real wand round trip on the GPU
+pixi run -e rocm start
+```
+
+Every other command works the same way with `-e rocm` in front of it. Notes:
+
+- Needs the `amdgpu` kernel driver loaded and read access to `/dev/kfd` and
+  `/dev/dri/renderD*` — usually membership of the `video` and `render` groups. A
+  system-wide ROCm install is *not* required; the wheels bring their own.
+- `cuda.is_available True` is the correct output on AMD. A ROCm build of PyTorch keeps the
+  `torch.cuda` API and `cuda:0` device names, so that is not a sign it picked the wrong card.
+- **The first click is slow, then it isn't.** ROCm compiles and tunes its kernels on first
+  use, so the very first encode after installing can take ten seconds or more. It caches the
+  result under `~/.cache/miopen` and settles after a run or two. Running `selftest` once
+  before handing the tool to labellers gets that out of the way.
+- If `rocm-info` reports `cuda.is_available False`, check `rocminfo` sees the card at all, and
+  compare its `gfx` name against the architecture list `rocm-info` prints. If your card isn't
+  in that list, point ROCm at the nearest supported target, e.g.
+  `HSA_OVERRIDE_GFX_VERSION=11.0.0 pixi run -e rocm start`. Confirm with `selftest` under the
+  same variable — an area ratio near 1.0 means the override is sound.
+- If anything about the GPU misbehaves, set **Use GPU** to *No* in `/admin/config`; the wand
+  falls back to the CPU and keeps working.
+
+Measured on a Radeon 890M (gfx1150) laptop: ~145 ms per encode against ~610 ms on the CPU of
+the same machine, with identical mask geometry.
+
+NVIDIA machines need no separate environment — install a CUDA build of PyTorch into the
+default one and the wand picks it up.
+
 ## Documentation
 
 **Everything else is in the app: <http://localhost:5000/help>**
@@ -67,6 +105,9 @@ pixi run list-models    # which SAM checkpoints are present
 pixi run selftest       # end-to-end magic wand check with timings
 pixi run backup         # timestamped copy of the label database
 pixi task list          # everything else
+
+pixi run -e rocm start  # any of the above, on an AMD GPU (Linux) — see Install
+pixi run -e rocm rocm-info   # what PyTorch sees of your AMD card
 ```
 
 ## Notes

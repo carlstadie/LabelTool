@@ -162,7 +162,18 @@ sam_cfg = _sam_config_from_settings(cfg())
 wand = WandService(sam_cfg)
 app.register_blueprint(make_wand_blueprint(wand, resolve_image))
 sam_status = wand.status()
-app.logger.info("SAM wand   -> %s", sam_status.get("resolved_device", "disabled"))
+
+
+def _sam_device_summary(status) -> str:
+    """e.g. 'cuda:0 (rocm, AMD Radeon 890M Graphics)' or 'cpu'."""
+    dev = status.get("resolved_device", "disabled")
+    bits = [b for b in (status.get("accelerator"), status.get("device_name")) if b]
+    if status.get("accelerator") in (None, "cpu"):
+        return dev
+    return f"{dev} ({', '.join(bits)})"
+
+
+app.logger.info("SAM wand   -> %s", _sam_device_summary(sam_status))
 
 
 
@@ -182,7 +193,7 @@ def get_lan_ip():
 def print_startup_banner():
     lan_ip = get_lan_ip()
     sam_enabled = bool(sam_status.get("enabled"))
-    sam_summary = sam_status.get("resolved_device", "disabled") if sam_enabled else "unavailable"
+    sam_summary = _sam_device_summary(sam_status) if sam_enabled else "unavailable"
     lines = [
         "",
         "═" * 60,
@@ -590,7 +601,9 @@ def admin_config():
                 "admin_token","max_preview_px","default_tile_size_m","contact_email",
                 "sam_cache_max_gb","sam_gpu_index"]
         data = {k: request.form.get(k, "") for k in keys}
-        data["sam_use_gpu"] = "1" if request.form.get("sam_use_gpu") else "0"
+        # The form field is a <select> submitting the literal strings "0"/"1",
+        # and "0" is truthy in Python — parse it properly or "No" never sticks.
+        data["sam_use_gpu"] = "1" if _cfg_bool(request.form.get("sam_use_gpu")) else "0"
         db.set_config_bulk(data)
         wand.reconfigure(_sam_config_from_settings(cfg()))
         flash("Configuration saved", "success")

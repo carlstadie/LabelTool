@@ -64,7 +64,7 @@ class WandService:
 
         rep = self.backend.report()
         self.cache = EmbeddingCache(cfg.cache_dir, cfg.cache_max_gb, cfg.embedding_dtype)
-        workers = cfg.resolved_encode_workers(rep.on_cuda)
+        workers = cfg.resolved_encode_workers(rep.on_gpu)
         self._sem = threading.Semaphore(workers)
         log.debug(
             "SAM wand: enabled (%s, %s, %s, %d encode worker(s))",

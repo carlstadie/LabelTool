@@ -35,9 +35,12 @@ serve-prod = { cmd = "gunicorn -w 4 --threads 2 --timeout 120 --bind 0.0.0.0:500
 # against a synthetic shape. Run after any environment change.
 selftest = { cmd = "python -m sam.selftest --model-dir models/sam", depends-on = ["fetch-models"] }
 
-# Force the CPU/ONNX path regardless of what auto-detection would pick —
-# useful for reproducing a laptop problem on a GPU machine.
-selftest-cpu = { cmd = "python -m sam.selftest --model-dir models/sam --backend onnx", depends-on = ["fetch-models"] }
+# Force the CPU path regardless of what auto-detection would pick — useful for
+# reproducing a laptop problem on a GPU machine, and for checking the fallback
+# still works before telling someone to set "Use GPU" to No.
+# (Forcing `--backend onnx` instead would need exported .onnx files, which this
+# repo does not ship — see the samexport environment.)
+selftest-cpu = { cmd = "python -m sam.selftest --model-dir models/sam --device cpu", depends-on = ["fetch-models"] }
 
 
 # create backup of the label database
@@ -60,11 +63,46 @@ pyarrow = ">=23.0.1,<24"
 python = ">=3.11"
 requests = ">=2.34.2,<3"
 onnxruntime = ">=1.26.0,<2"
+
+[pypi-dependencies]
+mobile-sam = { git = "https://github.com/ChaoningZhang/MobileSAM.git" }
+
+
+# ── Environments ──────────────────────────────────────────────────────────
+# default   : CPU torch from conda-forge. Works everywhere (Linux + Windows);
+#             on NVIDIA machines install a CUDA torch on top if you want it.
+# rocm      : AMD GPUs, Linux only. Swaps the conda torch for the official
+#             ROCm wheels from download.pytorch.org. `pixi install -e rocm`,
+#             then `pixi run -e rocm start`. See README → "AMD GPUs (ROCm)".
+# samexport : one-off ONNX export tooling, not needed to run the app.
+[environments]
+default = { features = ["cpu"] }
+rocm = { features = ["rocm"] }
+samexport = { features = ["samexport"], no-default-feature = true }
+
+[feature.cpu.dependencies]
 pytorch-cpu = ">=2.13.0,<3"
 timm = ">=1.0.28,<2"
 
-[environments]
-samexport = { features = ["samexport"], no-default-feature = true }
+[feature.rocm]
+platforms = ["linux-64"]
+
+# The ROCm wheels live only on PyTorch's own index. Listing it as an extra
+# index (not just per-package) lets uv find torch's transitive `triton-rocm`
+# there too. timm/torchvision must also come from PyPI in this env: the
+# conda-forge timm depends on conda `pytorch`, which would drag a second
+# (CPU) torch in next to the ROCm one.
+[feature.rocm.pypi-options]
+extra-index-urls = ["https://download.pytorch.org/whl/rocm7.1"]
+
+[feature.rocm.pypi-dependencies]
+torch = { version = ">=2.13.0,<3", index = "https://download.pytorch.org/whl/rocm7.1" }
+torchvision = { version = "*", index = "https://download.pytorch.org/whl/rocm7.1" }
+timm = ">=1.0.28,<2"
+
+[feature.rocm.tasks]
+# Quick sanity check that torch sees the AMD GPU. Run this before the selftest.
+rocm-info = { cmd = "python -c \"import torch; a=torch.cuda.is_available(); print('hip', torch.version.hip, '| cuda.is_available', a, '|', torch.cuda.get_device_name(0) if a else '-', '| archs', torch.cuda.get_arch_list())\"" }
 
 [feature.samexport.dependencies]
 pytorch-cpu = ">=2.13.0,<3"
@@ -77,6 +115,3 @@ onnxscript = ">=0.7.1,<0.8"
 [feature.samexport.pypi-dependencies]
 samexporter = ">=0.3.0, <0.4"
 segment-anything = { git = "https://github.com/facebookresearch/segment-anything.git" }
-
-[pypi-dependencies]
-mobile-sam = { git = "https://github.com/ChaoningZhang/MobileSAM.git" }

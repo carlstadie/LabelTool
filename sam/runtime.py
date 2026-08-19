@@ -6,7 +6,12 @@ Two implementations behind one interface:
                   exported encoder.onnx + decoder.onnx (see INTEGRATION.md).
   TorchBackend  - torch + mobile_sam/segment_anything, heavier install but
                   takes the official .pth checkpoints directly and runs fp16
-                  on CUDA.
+                  on the GPU (NVIDIA/CUDA or AMD/ROCm).
+
+A note on AMD: a ROCm build of PyTorch keeps the whole ``torch.cuda`` API and
+still uses ``cuda:N`` device strings, so nothing below special-cases it. The
+only way to tell the two apart is ``torch.version.hip``, which we read purely
+so the admin panel can say which one you actually got.
 
 Both expose:
     encode(rgb_hwc_uint8) -> np.ndarray  (1, 256, 64, 64) float32
@@ -40,17 +45,33 @@ ENCODER_SPECS = {
 }
 
 
+# ONNX Runtime GPU providers, best first. ROCm and MIGraphX only exist in
+# AMD's onnxruntime-rocm wheels, which we don't ship — the list is here so a
+# hand-installed one gets picked up instead of silently running on CPU.
+GPU_PROVIDERS = (
+    "CUDAExecutionProvider",
+    "MIGraphXExecutionProvider",
+    "ROCMExecutionProvider",
+)
+
+
 class DeviceReport:
     """What the admin panel and startup banner read."""
 
     def __init__(self, requested: str, resolved: str, backend: str,
-                 encoder: str, on_cuda: bool, note: str = ""):
+                 encoder: str, on_gpu: bool, note: str = "",
+                 accelerator: str = "cpu", device_name: str = ""):
         self.requested = requested
         self.resolved = resolved
         self.backend = backend
         self.encoder = encoder
-        self.on_cuda = on_cuda
+        self.on_gpu = on_gpu
         self.note = note
+        # "cuda" | "rocm" | "cpu" — which vendor stack actually got used.
+        self.accelerator = accelerator
+        # Human-readable card name, e.g. "AMD Radeon 890M Graphics". Blank
+        # when unavailable; nothing depends on the exact wording.
+        self.device_name = device_name
 
     def as_dict(self) -> dict:
         return {
@@ -58,50 +79,111 @@ class DeviceReport:
             "resolved_device": self.resolved,
             "backend": self.backend,
             "encoder": self.encoder,
-            "on_cuda": self.on_cuda,
+            "on_gpu": self.on_gpu,
+            "accelerator": self.accelerator,
+            "device_name": self.device_name,
             "note": self.note,
         }
 
 
-def _cuda_available_torch() -> bool:
+def _torch_accelerator() -> str | None:
+    """'cuda', 'rocm', or None. ROCm torch reports itself through torch.cuda."""
     try:
         import torch
-        return bool(torch.cuda.is_available())
+        if not torch.cuda.is_available():
+            return None
+        return "rocm" if getattr(torch.version, "hip", None) else "cuda"
+    except Exception:
+        return None
+
+
+def _torch_device_name(device: str) -> str:
+    try:
+        import torch
+        idx = int(device.split(":", 1)[1]) if ":" in device else 0
+        return torch.cuda.get_device_name(idx)
+    except Exception:
+        return ""
+
+
+def _module_available(name: str) -> bool:
+    """Importable without actually importing it (torch takes seconds to load)."""
+    import importlib.util
+    try:
+        return importlib.util.find_spec(name) is not None
     except Exception:
         return False
 
 
-def _cuda_available_onnx() -> bool:
+def checkpoint_path(model_dir, encoder: str) -> Path | None:
+    """The .pt/.pth checkpoint for an encoder, or None if it isn't there."""
+    _, stem = ENCODER_SPECS[encoder]
+    for ext in (".pt", ".pth"):
+        p = Path(model_dir) / f"{stem}{ext}"
+        if p.exists():
+            return p
+    return None
+
+
+def onnx_export_paths(model_dir, encoder: str) -> tuple[Path, Path]:
+    d = Path(model_dir)
+    return d / f"{encoder}_encoder.onnx", d / f"{encoder}_decoder.onnx"
+
+
+def has_onnx_exports(model_dir, encoder: str) -> bool:
+    return all(p.exists() for p in onnx_export_paths(model_dir, encoder))
+
+
+def _onnx_gpu_provider() -> str | None:
+    """First available ONNX GPU execution provider, or None."""
     try:
         import onnxruntime as ort
-        return "CUDAExecutionProvider" in ort.get_available_providers()
+        avail = ort.get_available_providers()
+        return next((p for p in GPU_PROVIDERS if p in avail), None)
     except Exception:
-        return False
+        return None
 
 
 def resolve_plan(cfg: SAMConfig) -> tuple[str, str, str]:
     """Decide (backend, encoder, device) from the config's 'auto' values.
 
-    Policy: CUDA machines get torch + vit_h (best quality, fp16, no export
+    Policy: GPU machines get torch + vit_h (best quality, fp16, no export
     step). CPU machines get onnx + mobile_sam (only combination that keeps
     an encode under a second).
-    """
-    want_cuda = cfg.device != "cpu"
-    torch_cuda = want_cuda and _cuda_available_torch()
-    onnx_cuda = want_cuda and _cuda_available_onnx()
-    on_cuda = torch_cuda or onnx_cuda
 
-    backend = cfg.backend
-    if backend == "auto":
-        backend = "torch" if torch_cuda else "onnx"
+    'GPU' here means CUDA *or* ROCm; the resolved device string is 'cuda:0'
+    either way, because that is what a ROCm build of torch expects.
+
+    Both 'auto' choices are constrained by what is actually installed. vit_h
+    needs its 2.4 GB checkpoint plus the segment_anything package, and the
+    onnx backend needs exported .onnx files that this repo does not ship (see
+    the samexport environment). Picking either one blind produces a wand that
+    fails at startup on a machine that could have run mobile_sam + torch
+    perfectly well, so check first and fall back.
+    """
+    want_gpu = cfg.device != "cpu"
+    torch_gpu = want_gpu and _torch_accelerator() is not None
+    onnx_gpu = want_gpu and _onnx_gpu_provider() is not None
+    on_gpu = torch_gpu or onnx_gpu
 
     encoder = cfg.encoder
     if encoder == "auto":
-        encoder = "vit_h" if on_cuda else "mobile_sam"
+        big_usable = has_onnx_exports(cfg.model_dir, "vit_h") or (
+            checkpoint_path(cfg.model_dir, "vit_h") is not None
+            and _module_available("segment_anything")
+        )
+        encoder = "vit_h" if (on_gpu and big_usable) else "mobile_sam"
+
+    backend = cfg.backend
+    if backend == "auto":
+        if has_onnx_exports(cfg.model_dir, encoder) or not _module_available("torch"):
+            backend = "onnx"
+        else:
+            backend = "torch"
 
     device = cfg.device
     if device == "auto":
-        device = "cuda:0" if on_cuda else "cpu"
+        device = "cuda:0" if on_gpu else "cpu"
 
     return backend, encoder, device
 
@@ -153,8 +235,7 @@ class OnnxBackend(SAMBackend):
         import onnxruntime as ort
 
         self.ort = ort
-        enc_path = Path(cfg.model_dir) / f"{encoder}_encoder.onnx"
-        dec_path = Path(cfg.model_dir) / f"{encoder}_decoder.onnx"
+        enc_path, dec_path = onnx_export_paths(cfg.model_dir, encoder)
         for p in (enc_path, dec_path):
             if not p.exists():
                 raise FileNotFoundError(
@@ -171,13 +252,17 @@ class OnnxBackend(SAMBackend):
         self.dec = ort.InferenceSession(str(dec_path), so, providers=providers)
 
         active = self.enc.get_providers()[0]
-        self._on_cuda = active == "CUDAExecutionProvider"
+        self._on_gpu = active in GPU_PROVIDERS
+        self._accel = "rocm" if active in (
+            "ROCMExecutionProvider", "MIGraphXExecutionProvider"
+        ) else ("cuda" if active == "CUDAExecutionProvider" else "cpu")
         self._note = ""
-        if device.startswith("cuda") and not self._on_cuda:
+        if device.startswith("cuda") and not self._on_gpu:
             self._note = (
-                f"requested {device} but CUDAExecutionProvider is not active "
+                f"requested {device} but no GPU execution provider "
+                f"(CUDA/MIGraphX/ROCm) is active "
                 f"(available: {ort.get_available_providers()}). Running on CPU. "
-                "Check the onnxruntime-gpu / CUDA version matrix."
+                "Check the onnxruntime-gpu / onnxruntime-rocm version matrix."
             )
             if cfg.strict_device:
                 raise RuntimeError(self._note)
@@ -191,15 +276,15 @@ class OnnxBackend(SAMBackend):
         )
 
     def _providers(self, device: str):
-        avail = self.ort.get_available_providers()
-        if device == "cpu" or "CUDAExecutionProvider" not in avail:
+        gpu = _onnx_gpu_provider()
+        if device == "cpu" or gpu is None:
             return ["CPUExecutionProvider"]
         opts = {}
         if device.startswith("cuda:"):
             opts["device_id"] = int(device.split(":", 1)[1])
         # CPU stays last even in strict mode so the session builds and we can
         # report *why* it fell back, rather than dying with an opaque ORT error.
-        return [("CUDAExecutionProvider", opts), "CPUExecutionProvider"]
+        return [(gpu, opts), "CPUExecutionProvider"]
 
     def encode(self, rgb: np.ndarray) -> np.ndarray:
         # samexporter emits a float NCHW input; some exports take raw uint8
@@ -232,8 +317,9 @@ class OnnxBackend(SAMBackend):
     def report(self) -> DeviceReport:
         return DeviceReport(
             self.cfg.device,
-            "cuda" if self._on_cuda else "cpu",
-            "onnx", self.encoder, self._on_cuda, self._note,
+            self.device if self._on_gpu else "cpu",
+            "onnx", self.encoder, self._on_gpu, self._note,
+            accelerator=self._accel,
         )
 
 
@@ -247,11 +333,9 @@ class TorchBackend(SAMBackend):
         import torch
 
         self.torch = torch
-        model_type, stem = ENCODER_SPECS[encoder]
-        ckpt = Path(cfg.model_dir) / f"{stem}.pt"
-        if not ckpt.exists():
-            ckpt = Path(cfg.model_dir) / f"{stem}.pth"
-        if not ckpt.exists():
+        model_type, _ = ENCODER_SPECS[encoder]
+        ckpt = checkpoint_path(cfg.model_dir, encoder)
+        if ckpt is None:
             raise FileNotFoundError(
                 f"missing checkpoint for {encoder} in {cfg.model_dir}. "
                 "See INTEGRATION.md."
@@ -263,10 +347,21 @@ class TorchBackend(SAMBackend):
             from segment_anything import sam_model_registry
 
         requested = device
-        if device.startswith("cuda") and not torch.cuda.is_available():
+        # A ROCm build of torch answers torch.cuda.* too, so this one probe
+        # covers both vendors; _torch_accelerator() only tells them apart for
+        # the sake of the report.
+        accel = _torch_accelerator()
+        if device.startswith("cuda") and accel is None:
+            hint = ""
+            if getattr(torch.version, "hip", None):
+                hint = (
+                    " This is a ROCm build of torch — check that the amdgpu "
+                    "driver is loaded and that you can read /dev/kfd and "
+                    "/dev/dri/renderD*."
+                )
             self._note = (
-                f"requested {device} but torch.cuda.is_available() is False. "
-                "Running on CPU."
+                f"requested {device} but no CUDA/ROCm device is available "
+                f"(torch.cuda.is_available() is False). Running on CPU.{hint}"
             )
             if cfg.strict_device:
                 raise RuntimeError(self._note)
@@ -277,15 +372,19 @@ class TorchBackend(SAMBackend):
 
         self.model = sam_model_registry[model_type](checkpoint=str(ckpt))
         self.model.to(device).eval()
-        self._on_cuda = device.startswith("cuda")
+        self._on_gpu = device.startswith("cuda")
+        self._accel = accel if self._on_gpu else "cpu"
+        self._device_name = _torch_device_name(device) if self._on_gpu else ""
         self._dev = device
         self._requested = requested
-        # fp16 on CUDA roughly halves encode time on Ampere and later; the
-        # embedding is cached as fp16 anyway.
-        self._autocast = self._on_cuda
+        # fp16 roughly halves encode time on Ampere and later, and on RDNA2+ /
+        # CDNA under ROCm; the embedding is cached as fp16 anyway. The autocast
+        # device type stays "cuda" on ROCm — that is what HIP builds register.
+        self._autocast = self._on_gpu
 
-        log.info("SAM torch: encoder=%s device=%s fp16=%s",
-                 encoder, device, self._autocast)
+        log.info("SAM torch: encoder=%s device=%s accel=%s name=%s fp16=%s",
+                 encoder, device, self._accel, self._device_name or "-",
+                 self._autocast)
 
     def encode(self, rgb: np.ndarray) -> np.ndarray:
         torch = self.torch
@@ -333,7 +432,8 @@ class TorchBackend(SAMBackend):
     def report(self) -> DeviceReport:
         return DeviceReport(
             self._requested, self._dev, "torch",
-            self.encoder, self._on_cuda, self._note,
+            self.encoder, self._on_gpu, self._note,
+            accelerator=self._accel, device_name=self._device_name,
         )
 
 

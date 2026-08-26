@@ -483,3 +483,29 @@ pre code{background:none;border:none;padding:0;color:inherit;font-size:1em;}
   box-sizing: border-box;
   cursor: move;
 }
+
+/* ── Shared modal (tag editor, class examples, …) ──────────────── */
+.lt-modal[hidden] { display:none !important; }
+.lt-modal { position:fixed; inset:0; z-index:1050; }
+.lt-modal-backdrop { position:absolute; inset:0; background:rgba(15,23,42,.68); }
+.lt-modal-panel {
+  position:relative; z-index:1; max-width:860px; margin:6vh auto;
+  background:#fff; border-radius:14px; padding:20px;
+  box-shadow:0 24px 60px rgba(0,0,0,.22); color:#1f2937;
+}
+
+/* ── Hotkey badges (used by the "?" shortcuts overlay) ─────────── */
+kbd.hk-key {
+  display:inline-block;
+  min-width:1.6em;
+  padding:.15rem .45rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size:.78rem;
+  font-weight:600;
+  text-align:center;
+  color:#1f2937;
+  background:#f3f4f6;
+  border:1px solid #d1d5db;
+  border-bottom-width:2px;
+  border-radius:5px;
+}

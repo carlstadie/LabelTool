@@ -71,6 +71,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   drawTileGrid();
   loadExistingLabels();
+  loadLabelAreas();
   document.addEventListener('keydown', onKeyDown);
 
   if (CLASSES.length) selectClass(CLASSES[0].id);
@@ -764,6 +765,50 @@ function updateCounts() {
   setStatusVal('lbl-session', sessionSaved + (unsaved ? ` (+${unsaved} unsaved)` : ''));
 }
 
+// ── Label Areas (admin-defined focus rectangles) ─────────────────
+let labelAreas = [];        // [{ id, name, layer }]
+let labelAreaLayer = null;
+let areasVisible = true;
+let focusAreaIndex = -1;
+
+async function loadLabelAreas() {
+  try {
+    const resp = await fetch(`/api/label-areas/geojson?image_id=${IMAGE_META.id}`);
+    const data = await resp.json();
+    labelAreaLayer = L.geoJSON(data, {
+      style: { color: '#f59e0b', weight: 2, fillOpacity: 0.06, dashArray: '5 3', interactive: false },
+      onEachFeature: (f, l) => {
+        if (f.properties?.name) l.bindTooltip(f.properties.name, { permanent: false, className: 'area-tooltip' });
+        labelAreas.push({ id: f.properties.id, name: f.properties.name, layer: l });
+      },
+    }).addTo(map);
+
+    const focusBtn = document.getElementById('btn-focus-area');
+    if (focusBtn) focusBtn.style.display = labelAreas.length ? 'inline-flex' : 'none';
+  } catch (err) {
+    console.error('Label area load error:', err);
+  }
+}
+
+function toggleAreas() {
+  areasVisible = !areasVisible;
+  document.getElementById('btn-areas')?.classList.toggle('active', areasVisible);
+  if (!labelAreaLayer) return;
+  if (areasVisible) map.addLayer(labelAreaLayer);
+  else map.removeLayer(labelAreaLayer);
+}
+
+function focusNextArea() {
+  if (!labelAreas.length) return;
+  focusAreaIndex = (focusAreaIndex + 1) % labelAreas.length;
+  const area = labelAreas[focusAreaIndex];
+  if (!areasVisible) toggleAreas();
+  try {
+    map.fitBounds(area.layer.getBounds(), { padding: [40, 40] });
+    setStatusBar(`Area: ${area.name || area.id}`);
+  } catch {}
+}
+
 // ── Mark Done ───────────────────────────────────────────────────
 async function closeImage() {
   await saveAllPending();
@@ -853,6 +898,8 @@ function onKeyDown(e) {
   const tag = document.activeElement.tagName.toLowerCase();
   if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
 
+  if (e.key === '?') { e.preventDefault(); toggleHotkeyOverlay(HOTKEY_GROUPS); return; }
+
   const pickerOpen = document.getElementById('class-picker-overlay').style.display !== 'none';
   if (currentMode === 'wand' && wand?.active && wand.pending) return;
 
@@ -886,6 +933,8 @@ function onKeyDown(e) {
   else if (k === 'c')  closeImage();
   else if (k === 'escape') setMode('cursor');
   else if (k === 'g')  toggleGrid();
+  else if (k === 'a')  toggleAreas();
+  else if (k === 'f')  focusNextArea();
   else if (k === 's')  saveAllPending();
   else if (k === 'enter') { e.preventDefault(); markDone(); }
 }

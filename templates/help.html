@@ -94,11 +94,12 @@
 
       <div data-aud="admin" style="font-size:.65rem;font-family:var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--gray-400);margin:.9rem 0 .35rem;">For admins</div>
       <a href="#admin-config" data-aud="admin">1 · Configuration</a>
-      <a href="#admin-groups" data-aud="admin">2 · Groups</a>
+      <a href="#admin-groups" data-aud="admin">2 · Groups &amp; project tags</a>
       <a href="#admin-upload" data-aud="admin">3 · Uploading images</a>
-      <a href="#admin-classes" data-aud="admin">4 · Classes &amp; examples</a>
-      <a href="#admin-grid" data-aud="admin">5 · Free-label grid</a>
-      <a href="#admin-monitor" data-aud="admin">6 · Keeping an eye on it</a>
+      <a href="#admin-areas" data-aud="admin">4 · Label areas</a>
+      <a href="#admin-classes" data-aud="admin">5 · Classes &amp; examples</a>
+      <a href="#admin-grid" data-aud="admin">6 · Free-label grid</a>
+      <a href="#admin-monitor" data-aud="admin">7 · Keeping an eye on it</a>
 
       <div data-aud="worker" style="font-size:.65rem;font-family:var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--gray-400);margin:.9rem 0 .35rem;">For workers</div>
       <a href="#worker-start" data-aud="worker">1 · Signing in</a>
@@ -303,27 +304,43 @@ pixi install</code></pre>
       </div>
 
       <div class="help-section" id="admin-groups" data-aud="admin">
-        <h2>Admin · 2 · Create your groups <span class="aud-tag">Admin</span></h2>
-        <p>A <strong>group</strong> is a folder for images. Workers filter their queue by group, so this is really a question of how you want work distributed either by campaign, by region, or by sensor.</p>
-        <p style="margin-top:.75rem;">Make the groups <em>before</em> you upload anything, because you'll be asked to pick one during upload. Good names are specific and dated: <code>Unalakleet_2026_Trinity</code> beats <code>drone stuff</code> when you come back to it in eighteen months.</p>
+        <h2>Admin · 2 · Create your groups &amp; project tags <span class="aud-tag">Admin</span></h2>
+        <p>A <strong>group</strong> (a.k.a. project) is a tag on images, not a folder. Workers filter their queue by group, so this is really a question of how you want work distributed — either by campaign, by region, or by sensor.</p>
+        <p style="margin-top:.75rem;">Make the groups <em>before</em> you upload anything, because you'll be asked to pick from them during upload. Good names are specific and dated: <code>Unalakleet_2026_Trinity</code> beats <code>drone stuff</code> when you come back to it in eighteen months.</p>
         <div class="callout">
+          <strong>An image can carry more than one tag</strong>
+          Since groups are tags rather than a single owning folder, one image can belong to several projects at once — say, a scene that's relevant to both an Alaska campaign and a pan-Arctic carbon-mapping subproject. Tick as many as apply during upload, or open <strong>Images → ✎</strong> afterwards to add or remove tags on an existing image without re-uploading it.
+        </div>
+        <div class="callout" style="margin-top:.75rem;">
           <strong>Rule of thumb</strong>
-          One group per intent, not one group per folder on your disk. If you'd want a worker to be able to say "I'll do all of <em>that</em> today", it should be a group.
+          One tag per intent, not one tag per folder on your disk. If you'd want a worker to be able to say "I'll do all of <em>that</em> today", it should be a tag.
         </div>
       </div>
 
       <div class="help-section" id="admin-upload" data-aud="admin">
         <h2>Admin · 3 · Upload the imagery <span class="aud-tag">Admin</span></h2>
-        <p>Drag GeoTIFFs onto the upload page (or browse for them) and pick the group they belong to. The server reads the CRS, resolution, band count and bounding box, works out the WGS 84 footprint, and renders a preview PNG. Big images get resampled for display, so a 4 GB orthomosaic still opens in the browser without trouble.</p>
+        <p>Drag GeoTIFFs onto the upload page (or browse for them) and tick the project(s) they belong to. The server reads the CRS, resolution, band count and bounding box, works out the WGS 84 footprint, and renders a preview PNG. Big images get resampled for display, so a 4 GB orthomosaic still opens in the browser without trouble.</p>
         <p style="margin-top:.75rem;">The one hard requirement: <strong>the file must be georeferenced</strong>. A plain TIFF with no CRS can't be placed on a map, and the upload will be rejected. If you're unsure, <code>gdalinfo yourfile.tif</code> will tell you in the first few lines.</p>
+        <p style="margin-top:.75rem;">Each successful upload gets a <strong>"define areas →"</strong> link right there in the results list, so you can jump straight into marking the region(s) that matter on that image before moving on to the next file. See the next section for what that's for.</p>
         <div class="callout">
           <strong>Upload one image first</strong>
           Seriously. Upload a single scene, label it yourself end to end, and only then upload the rest.
         </div>
       </div>
 
+      <div class="help-section" id="admin-areas" data-aud="admin">
+        <h2>Admin · 4 · Label areas <span class="aud-tag">Admin</span></h2>
+        <p>A <strong>label area</strong> is a rectangle you draw on an image to mark the part(s) that actually matter. Not every uploaded scene needs one, but for large or mostly-empty imagery it's the difference between a worker methodically panning across dead space and a worker landing straight on the part you care about.</p>
+        <p style="margin-top:.75rem;">You can draw any number of areas per image, from <strong>Images → Areas</strong> or straight from the upload results. Each one gets an optional name, useful when there's more than one area of interest on the same scene.</p>
+        <h4 style="margin-top:1.25rem;">What they do</h4>
+        <ul style="margin:.5rem 0 .5rem 1.25rem;line-height:1.9;">
+          <li>Workers see them as amber dashed rectangles on the labelling screen, and can jump straight to the next one with <span class="help-kbd">F</span> — see <a href="#worker-tools">Worker · 4</a>.</li>
+          <li>The <strong>TorchGeo raster export</strong> uses them as the crop region for each raster chip — see <a href="#export">Exporting</a>. Without at least one label area defined somewhere in your selection, that export has nothing to crop to and won't run.</li>
+        </ul>
+      </div>
+
       <div class="help-section" id="admin-classes" data-aud="admin">
-        <h2>Admin · 4 · Define classes and examples <span class="aud-tag">Admin</span></h2>
+        <h2>Admin · 5 · Define classes and examples <span class="aud-tag">Admin</span></h2>
         <p>This is the part that decides whether your dataset is any good. Everything else is plumbing.</p>
 
         <h4 style="margin-top:1rem;">Classes</h4>
@@ -344,7 +361,7 @@ pixi install</code></pre>
       </div>
 
       <div class="help-section" id="admin-grid" data-aud="admin">
-        <h2>Admin · 5 · The free-label grid <span class="aud-tag">Admin</span></h2>
+        <h2>Admin · 6 · The free-label grid <span class="aud-tag">Admin</span></h2>
         <p>Free labelling lets workers annotate directly on web basemaps, without any uploaded image. That's great for regional work, but it has an obvious failure mode: without any structure, people wander. Three workers all end up labelling the same interesting-looking bay, and nobody touches the boring coastline in between.</p>
         <p style="margin-top:.75rem;">The <strong>free-label grid</strong> fixes that. You upload a set of cells covering your area of interest, and the app tracks which ones have been visited. Everyone can see what's been covered, so the team works through the area systematically instead of by instinct.</p>
 
@@ -364,7 +381,7 @@ pixi install</code></pre>
       </div>
 
       <div class="help-section" id="admin-monitor" data-aud="admin">
-        <h2>Admin · 6 · Keeping an eye on it <span class="aud-tag">Admin</span></h2>
+        <h2>Admin · 7 · Keeping an eye on it <span class="aud-tag">Admin</span></h2>
         <p>Once people are labelling, there are three things worth checking regularly, and they take about two minutes.</p>
         <ul style="margin:.75rem 0 .5rem 1.25rem;line-height:1.9;">
           <li><strong>The queue.</strong> Images stuck in <code>in_progress</code> with nobody working on them usually mean somebody closed their browser tab. Reopen them.</li>
@@ -460,6 +477,9 @@ pixi install</code></pre>
 
         <h4 style="margin-top:1.25rem;"><span class="help-kbd">D</span> Delete</h4>
         <p>Click any label to remove it. The mode <strong>stays on</strong> until you leave it, so you can clear several in a row. If clicking the map keeps destroying things, that's why. <span class="help-kbd">Esc</span>.</p>
+
+        <h4 style="margin-top:1.25rem;">Label areas</h4>
+        <p>If your admin has marked one or more <strong>label areas</strong> on the image, they show up as amber dashed rectangles — the part(s) of the scene you should actually be focusing on. Press <span class="help-kbd">A</span> to show or hide them, and <span class="help-kbd">F</span> to jump straight to the next one. If there aren't any, both buttons are effectively no-ops and you can ignore them.</p>
       </div>
 
       <div class="help-section" id="worker-classes" data-aud="worker">
@@ -508,8 +528,10 @@ pixi install</code></pre>
 
       <div class="help-section" id="keyboard">
         <h2>Keyboard shortcuts</h2>
-        <p>Worth learning on day one. The number keys alone will roughly double your speed.</p>
-        <table style="margin-top:.75rem;">
+        <p>Worth learning on day one. The number keys alone will roughly double your speed. Press <span class="help-kbd">?</span> on either labelling screen any time to bring up this same list as an in-app overlay — it also has a <span class="help-kbd">?</span> button in the toolbar if you'd rather click.</p>
+
+        <h4 style="margin-top:1rem;">On an uploaded image</h4>
+        <table style="margin-top:.5rem;">
           <thead><tr><th>Key</th><th>Action</th></tr></thead>
           <tbody>
             <tr><td><span class="help-kbd">O</span></td><td>Point mode</td></tr>
@@ -520,13 +542,31 @@ pixi install</code></pre>
             <tr><td><span class="help-kbd">D</span></td><td>Delete mode — stays on until you leave it</td></tr>
             <tr><td><span class="help-kbd">Esc</span></td><td>Back to pan · also discards a pending wand shape</td></tr>
             <tr><td><span class="help-kbd">G</span></td><td>Toggle the tile grid</td></tr>
+            <tr><td><span class="help-kbd">A</span></td><td>Toggle label areas</td></tr>
+            <tr><td><span class="help-kbd">F</span></td><td>Zoom to the next label area</td></tr>
             <tr><td><span class="help-kbd">S</span></td><td>Retry saving anything still pending</td></tr>
             <tr><td><span class="help-kbd">C</span></td><td>Close — save and return the image to the queue</td></tr>
             <tr><td><span class="help-kbd">Enter</span></td><td>Complete — save and mark the image done</td></tr>
             <tr><td><span class="help-kbd">1</span>–<span class="help-kbd">9</span></td><td>Assign that class to the shape you just drew</td></tr>
             <tr><td><span class="help-kbd">0</span></td><td>Other class prompt, while the picker is open</td></tr>
+            <tr><td><span class="help-kbd">?</span></td><td>Show this shortcut list</td></tr>
           </tbody>
         </table>
+
+        <h4 style="margin-top:1.5rem;">In free labelling</h4>
+        <p style="font-size:.85rem;color:var(--gray-600);margin-bottom:.5rem;">Same drawing tools, same class number keys — a couple of keys are remapped because there's a basemap and a coordinate jump instead of a grid and label areas.</p>
+        <table style="margin-top:.5rem;">
+          <thead><tr><th>Key</th><th>Action</th></tr></thead>
+          <tbody>
+            <tr><td><span class="help-kbd">O</span> / <span class="help-kbd">R</span> / <span class="help-kbd">P</span> / <span class="help-kbd">T</span> / <span class="help-kbd">W</span> / <span class="help-kbd">D</span></td><td>Same tools as above</td></tr>
+            <tr><td><span class="help-kbd">B</span></td><td>Switch basemap</td></tr>
+            <tr><td><span class="help-kbd">G</span></td><td>Go to coordinates</td></tr>
+            <tr><td><span class="help-kbd">S</span></td><td>Retry saving anything still pending</td></tr>
+            <tr><td><span class="help-kbd">Enter</span></td><td>Save and finish the session</td></tr>
+            <tr><td><span class="help-kbd">?</span></td><td>Show this shortcut list</td></tr>
+          </tbody>
+        </table>
+
         <p style="margin-top:.75rem;font-size:.85rem;color:var(--gray-600);">Shortcuts are ignored while you're typing in a text box, so you can't accidentally switch modes mid-sentence.</p>
       </div>
 
@@ -534,35 +574,56 @@ pixi install</code></pre>
         <h2>Exporting</h2>
         <p>Both portals can export, and the mechanics are the same in each. <span data-aud="admin">As an admin you get everything, filterable by group and class.</span><span data-aud="worker">As a worker you can pull out your own labels.</span></p>
 
-        <h4 style="margin-top:1.25rem;">Two things you can export</h4>
+        <h4 style="margin-top:1.25rem;">Everything comes bundled together</h4>
+        <p>Every export includes <strong>labels, image footprints, and label areas</strong> (whichever exist for your selection) in the same download, all joinable on <code>image_id</code>. That's deliberate: it means you always have a way to recover the exact source image for any label without a separate lookup step, and the whole thing is ready to turn into training data without extra joins. For GeoPackage you get one file with three layers; for the other formats you get a small <code>.zip</code> with one file per layer plus a <code>README.txt</code> spelling out the join keys.</p>
+
+        <h4 style="margin-top:1.25rem;">Choose a projection</h4>
+        <p>A <strong>CRS</strong> selector lets you reproject on the way out instead of always getting WGS 84:</p>
         <ul style="margin:.5rem 0 .5rem 1.25rem;line-height:1.9;">
-          <li><strong>Labels</strong> — the shapes themselves, with all their attributes. This is the actual data product: your training set, or your measurements.</li>
-          <li><strong>Image footprints</strong> — the outline of each image, with a summary of which classes appear inside it. This answers "which scenes contain a log jam?" without touching the labels at all, and it's how you build a dataset inventory.</li>
+          <li><strong>WGS 84</strong> — the default, good for web maps and quick looks.</li>
+          <li><strong>Arctic Polar Stereographic, NSIDC Sea Ice Polar Stereographic North, Alaska Polar Stereographic, UPS North</strong> — the common Arctic-wide projections, for when you need real distances or areas across a broad polar region.</li>
+          <li><strong>UTM, split by zone</strong> — reprojects everything into its local UTM zone and gives you a <code>.zip</code> with one set of files per zone actually touched by your data (e.g. <code>utm05N/</code>, <code>utm06N/</code>). Use this when your data spans several zones and you want each one metrically correct rather than picking a single compromise projection.</li>
+          <li><strong>Custom EPSG code</strong> — type in any EPSG code if none of the presets fit.</li>
         </ul>
+
+        <h4 style="margin-top:1.25rem;">Restrict to a region</h4>
+        <p>Click <strong>Draw area on map</strong> on the export page, click out a polygon on the preview map, and double-click to close it. The export will then only include labels, footprints and areas that intersect that polygon — handy for pulling out just one campaign's footprint from a shared database, or checking a sub-region before committing to a full export. <strong>Clear</strong> removes it again.</p>
+
+        <h4 style="margin-top:1.25rem;">A third export: TorchGeo rasters</h4>
+        <p>Alongside the vector bundle above, there's a dedicated <strong>TorchGeo Rasters</strong> export type. It produces a <code>.zip</code> with three things: actual georeferenced GeoTIFF chips, a pixel-aligned single-band <strong>mask</strong> for each one (class number burned in, so it works with any plain image+mask segmentation pipeline, not just TorchGeo), and the same vector layers as above for anyone who'd rather match by geometry instead:</p>
+        <ul style="margin:.5rem 0 .5rem 1.25rem;line-height:1.9;">
+          <li><strong>Crop to label areas</strong> ticked (the default) — one small chip + matching mask per label area, ready-made training tiles.</li>
+          <li>Unticked — full scenes instead of chips. Still works, but you'll get a warning: this mode is really meant for cropped chips, and exporting whole scenes defeats a lot of the point.</li>
+          <li>If none of the selected images have any label areas defined at all, this export refuses to run — see <a href="#admin-areas">Label areas</a> for how to add some.</li>
+        </ul>
+        <div class="callout warn">
+          <strong>A mask value of 0 means "not labelled here," not "confirmed empty"</strong>
+          This tool doesn't require exhaustive wall-to-wall labelling of a scene. If you only labelled part of a chip, treating the rest of the mask as a verified negative class will bias anything trained on it. The bundled <code>masks/legend.json</code> also matters here: pixel values are the real class number <strong>plus 1</strong>, so a class legitimately numbered 0 never collides with the mask's background value.
+        </div>
 
         <h4 style="margin-top:1.25rem;">How to do it</h4>
         <ol style="margin:.5rem 0 .5rem 1.25rem;line-height:1.9;">
           <li>Open <strong>Export</strong> in your portal.</li>
-          <li>Choose <em>labels</em> or <em>footprints</em>.</li>
-          <li>Narrow it down if you want, by group, by class<span data-aud="admin">, by worker</span><span data-aud="worker">, or to just your own labels</span>. Leave the filters empty to get everything.</li>
-          <li>Pick a format and download. The file is generated on the spot.</li>
+          <li>Choose <em>Labels</em>, <em>Footprints</em>, or <em>TorchGeo Rasters</em>.</li>
+          <li>Narrow it down if you want, by group, by class<span data-aud="admin">, by worker</span><span data-aud="worker">, or to just your own labels</span>, and optionally draw a region. Leave the filters empty to get everything.</li>
+          <li>Pick a CRS and, for the vector exports, a format, then download. The file is generated on the spot.</li>
         </ol>
 
         <h4 style="margin-top:1.25rem;">Which format?</h4>
         <table style="margin-top:.5rem;">
           <thead><tr><th>Format</th><th>File</th><th>Choose it when</th></tr></thead>
           <tbody>
-            <tr><td>GeoPackage</td><td>.gpkg</td><td>You're going into QGIS or ArcGIS. One file, real field names, no limits. The default recommendation.</td></tr>
-            <tr><td>GeoJSON</td><td>.geojson</td><td>You want something human-readable, or you're feeding a web map.</td></tr>
-            <tr><td>GeoParquet</td><td>.parquet</td><td>You're loading it into geopandas for training. Fast and compact at scale.</td></tr>
-            <tr><td>Shapefile</td><td>.zip</td><td>A collaborator insists. Note that it truncates field names to 10 characters.</td></tr>
-            <tr><td>CSV (WKT)</td><td>.csv</td><td>Tabular analysis or a quick look in a spreadsheet. Geometry lands in a WKT column.</td></tr>
+            <tr><td>GeoPackage</td><td>.gpkg</td><td>You're going into QGIS or ArcGIS. One file, all three layers, real field names, no limits. The default recommendation.</td></tr>
+            <tr><td>GeoJSON</td><td>.geojson (in a .zip)</td><td>You want something human-readable, or you're feeding a web map.</td></tr>
+            <tr><td>GeoParquet</td><td>.parquet (in a .zip)</td><td>You're loading it into geopandas for training. Fast and compact at scale.</td></tr>
+            <tr><td>Shapefile</td><td>.zip</td><td>A collaborator insists. Note that it truncates field names to 10 characters — <code>tile_size_m</code> becomes <code>tile_size_</code>. Use GeoPackage or GeoJSON if you need the full names.</td></tr>
+            <tr><td>CSV (WKT)</td><td>.csv (in a .zip)</td><td>Tabular analysis or a quick look in a spreadsheet. Geometry lands in a WKT column.</td></tr>
           </tbody>
         </table>
 
         <div class="callout warn">
           <strong>Reproject before you measure</strong>
-          Everything comes out in WGS 84 (EPSG:4326). If you're computing areas or lengths, reproject first — <code>gdf.to_crs(3413)</code> for the Arctic, or the right UTM zone. Areas calculated in degrees produce numbers that look plausible and are wrong.
+          If you leave the CRS on WGS 84 and you're computing areas or lengths, reproject first — <code>gdf.to_crs(3413)</code> for the Arctic, or the right UTM zone. Areas calculated in degrees produce numbers that look plausible and are wrong. Picking one of the projected CRS options in the export itself avoids this step entirely.
         </div>
       </div>
 
@@ -585,7 +646,7 @@ pixi install</code></pre>
             <tr><td><code>created_at</code></td><td>When it was drawn</td><td><code>2026-08-07T23:10:04Z</code></td></tr>
           </tbody>
         </table>
-        <p style="margin-top:.75rem;">Exports add a bit more context on top — <code>image_file</code>, <code>group</code>, <code>class_name</code>, <code>class_color</code>, <code>worker</code> — so you can filter and audit downstream without joining anything back.</p>
+        <p style="margin-top:.75rem;">Exports add a bit more context on top — <code>image_file</code>, <code>group</code>, <code>class_name</code>, <code>class_color</code>, <code>worker</code>, <code>image_crs</code> — so you can filter and audit downstream without joining anything back. Every export also brings along the <strong>footprints</strong> and, if defined, <strong>label areas</strong> layers in the same download, joinable on <code>image_id</code> — see <a href="#export">Exporting</a>.</p>
         <p style="margin-top:.75rem;">The <code>source</code> and <code>sam_score</code> fields are worth knowing about: they let you check how much of a dataset was model-assisted, exclude it if a reviewer asks, and describe the method honestly in a paper.</p>
       </div>
 

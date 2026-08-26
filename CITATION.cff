@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: >-
+  If you use this software, please cite it as below. A citation
+  (rather than a license restriction) is how we'd like this to be
+  acknowledged — see the note in README.md.
+title: RESPONSELabel
+type: software
+authors:
+  - given-names: Carl
+    family-names: Stadie
+    affiliation: >-
+      Alfred Wegener Institute for Polar and Marine Research (AWI),
+      Permafrost Remote Sensing Section
+    # orcid: 'https://orcid.org/0000-0000-0000-0000'   # add if you have one
+repository-code: 'https://github.com/carlstadie/LabelTool'
+license: MIT
+version: 0.1.0
+date-released: '2026-08-24'
+keywords:
+  - remote sensing
+  - permafrost
+  - annotation
+  - labelling
+  - arctic
+  - GIS
+  - deep learning
+  - TorchGeo
+# Once a Zenodo DOI exists for a tagged release, add it here, e.g.:
+# doi: 10.5281/zenodo.XXXXXXX

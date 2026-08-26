@@ -8,3 +8,12 @@ pyproj>=3.5.0
 pandas>=2.0.0
 fiona>=1.9.0
 pyarrow>=14.0.0
+
+# ── Magic wand (SAM) — optional, only needed for the wand feature ──────────
+# CPU / NVIDIA (default):
+#   pip install torch torchvision onnxruntime-gpu timm
+# AMD / ROCm (Linux only): install torch from PyTorch's ROCm wheel index
+# *instead of* the line above, matching your ROCm driver version, e.g.:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/rocm6.2
+#   pip install onnxruntime-rocm timm   # onnxruntime-rocm is optional, only for the ONNX backend
+# See pixi.toml's `rocm` environment/feature for the pixi equivalent.

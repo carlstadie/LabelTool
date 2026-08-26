@@ -44,12 +44,13 @@ class DeviceReport:
     """What the admin panel and startup banner read."""
 
     def __init__(self, requested: str, resolved: str, backend: str,
-                 encoder: str, on_cuda: bool, note: str = ""):
+                 encoder: str, on_cuda: bool, note: str = "", gpu_vendor: str = ""):
         self.requested = requested
         self.resolved = resolved
         self.backend = backend
         self.encoder = encoder
-        self.on_cuda = on_cuda
+        self.on_cuda = on_cuda          # kept for backward compat: True for any GPU (NVIDIA or AMD)
+        self.gpu_vendor = gpu_vendor    # "nvidia" | "amd" | ""
         self.note = note
 
     def as_dict(self) -> dict:
@@ -59,8 +60,27 @@ class DeviceReport:
             "backend": self.backend,
             "encoder": self.encoder,
             "on_cuda": self.on_cuda,
+            "on_gpu": self.on_cuda,
+            "gpu_vendor": self.gpu_vendor,
             "note": self.note,
         }
+
+
+def _torch_gpu_vendor() -> str:
+    """'nvidia' | 'amd' | '' — which build of torch is installed, if any.
+    A ROCm build of torch answers torch.cuda.is_available()/'cuda:0' exactly
+    like a CUDA build does (HIP is mapped onto the same namespace), so no
+    other code path needs to change — this is purely for status reporting.
+    """
+    try:
+        import torch
+        if getattr(torch.version, "hip", None):
+            return "amd"
+        if getattr(torch.version, "cuda", None):
+            return "nvidia"
+    except Exception:
+        pass
+    return ""
 
 
 def _cuda_available_torch() -> bool:
@@ -71,12 +91,23 @@ def _cuda_available_torch() -> bool:
         return False
 
 
+_ONNX_GPU_PROVIDERS = ("CUDAExecutionProvider", "ROCMExecutionProvider", "MIGraphXExecutionProvider")
+
+
 def _cuda_available_onnx() -> bool:
     try:
         import onnxruntime as ort
-        return "CUDAExecutionProvider" in ort.get_available_providers()
+        return any(p in ort.get_available_providers() for p in _ONNX_GPU_PROVIDERS)
     except Exception:
         return False
+
+
+def _onnx_gpu_vendor(available_providers) -> str:
+    if "CUDAExecutionProvider" in available_providers:
+        return "nvidia"
+    if any(p in available_providers for p in ("ROCMExecutionProvider", "MIGraphXExecutionProvider")):
+        return "amd"
+    return ""
 
 
 def resolve_plan(cfg: SAMConfig) -> tuple[str, str, str]:
@@ -171,13 +202,15 @@ class OnnxBackend(SAMBackend):
         self.dec = ort.InferenceSession(str(dec_path), so, providers=providers)
 
         active = self.enc.get_providers()[0]
-        self._on_cuda = active == "CUDAExecutionProvider"
+        self._on_cuda = active in _ONNX_GPU_PROVIDERS
+        self._gpu_vendor = _onnx_gpu_vendor([active]) if self._on_cuda else ""
         self._note = ""
         if device.startswith("cuda") and not self._on_cuda:
             self._note = (
-                f"requested {device} but CUDAExecutionProvider is not active "
+                f"requested {device} but no GPU execution provider is active "
                 f"(available: {ort.get_available_providers()}). Running on CPU. "
-                "Check the onnxruntime-gpu / CUDA version matrix."
+                "For NVIDIA, check the onnxruntime-gpu / CUDA version matrix; "
+                "for AMD, install onnxruntime-rocm instead of plain onnxruntime."
             )
             if cfg.strict_device:
                 raise RuntimeError(self._note)
@@ -192,14 +225,17 @@ class OnnxBackend(SAMBackend):
 
     def _providers(self, device: str):
         avail = self.ort.get_available_providers()
-        if device == "cpu" or "CUDAExecutionProvider" not in avail:
+        gpu_providers = [p for p in _ONNX_GPU_PROVIDERS if p in avail]
+        if device == "cpu" or not gpu_providers:
             return ["CPUExecutionProvider"]
         opts = {}
         if device.startswith("cuda:"):
             opts["device_id"] = int(device.split(":", 1)[1])
+        # Try whichever GPU provider is actually installed (CUDA for NVIDIA,
+        # ROCm/MIGraphX for AMD) in preference order, then fall back to CPU.
         # CPU stays last even in strict mode so the session builds and we can
         # report *why* it fell back, rather than dying with an opaque ORT error.
-        return [("CUDAExecutionProvider", opts), "CPUExecutionProvider"]
+        return [(gpu_providers[0], opts), "CPUExecutionProvider"]
 
     def encode(self, rgb: np.ndarray) -> np.ndarray:
         # samexporter emits a float NCHW input; some exports take raw uint8
@@ -234,6 +270,7 @@ class OnnxBackend(SAMBackend):
             self.cfg.device,
             "cuda" if self._on_cuda else "cpu",
             "onnx", self.encoder, self._on_cuda, self._note,
+            gpu_vendor=self._gpu_vendor,
         )
 
 
@@ -278,14 +315,17 @@ class TorchBackend(SAMBackend):
         self.model = sam_model_registry[model_type](checkpoint=str(ckpt))
         self.model.to(device).eval()
         self._on_cuda = device.startswith("cuda")
+        self._gpu_vendor = _torch_gpu_vendor() if self._on_cuda else ""
         self._dev = device
         self._requested = requested
         # fp16 on CUDA roughly halves encode time on Ampere and later; the
-        # embedding is cached as fp16 anyway.
+        # embedding is cached as fp16 anyway. ROCm builds of torch answer to
+        # the same "cuda" device string/autocast context (HIP is mapped onto
+        # the CUDA namespace), so this applies unchanged on AMD GPUs too.
         self._autocast = self._on_cuda
 
-        log.info("SAM torch: encoder=%s device=%s fp16=%s",
-                 encoder, device, self._autocast)
+        log.info("SAM torch: encoder=%s device=%s vendor=%s fp16=%s",
+                 encoder, device, self._gpu_vendor or "cpu", self._autocast)
 
     def encode(self, rgb: np.ndarray) -> np.ndarray:
         torch = self.torch
@@ -334,6 +374,7 @@ class TorchBackend(SAMBackend):
         return DeviceReport(
             self._requested, self._dev, "torch",
             self.encoder, self._on_cuda, self._note,
+            gpu_vendor=self._gpu_vendor,
         )
 
 

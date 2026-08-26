@@ -25,6 +25,8 @@ from werkzeug.serving import is_running_from_reloader
 import database as db
 import image_utils as iu
 import export_utils as eu
+import geo_utils as gu
+import torchgeo_export as tge
 
 
 def _configure_warning_filters():
@@ -182,7 +184,12 @@ def get_lan_ip():
 def print_startup_banner():
     lan_ip = get_lan_ip()
     sam_enabled = bool(sam_status.get("enabled"))
-    sam_summary = sam_status.get("resolved_device", "disabled") if sam_enabled else "unavailable"
+    if sam_enabled:
+        vendor = sam_status.get("gpu_vendor")
+        vendor_tag = f" [{vendor.upper()}]" if vendor else ""
+        sam_summary = f"{sam_status.get('resolved_device', 'disabled')}{vendor_tag}"
+    else:
+        sam_summary = "unavailable"
     lines = [
         "",
         "═" * 60,
@@ -440,7 +447,13 @@ def admin_upload():
     if redir: return redir
 
     if request.method == "POST":
-        group_id = request.form.get("group_id") or None
+        # Tags/projects an image belongs to — an image can carry any number
+        # of them (see image_groups). Accepts either repeated group_ids[]
+        # values or a legacy single group_id for backward compatibility.
+        group_ids = request.form.getlist("group_ids") or request.form.getlist("group_ids[]")
+        if not group_ids:
+            legacy = request.form.get("group_id") or None
+            group_ids = [legacy] if legacy else []
         files = request.files.getlist("images")
         results = []
         for f in files:
@@ -455,7 +468,6 @@ def admin_upload():
                 img_id = db.add_image({
                     "filename":           safe_name,
                     "original_filename":  f.filename,
-                    "group_id":           int(group_id) if group_id else None,
                     "filepath":           str(dest),
                     "preview_path":       None,
                     "crs":                meta["crs"],
@@ -474,7 +486,7 @@ def admin_upload():
                     "resolution_y":       meta["resolution_y"],
                     "nodata":             meta["nodata"],
                     "band_descriptions":  meta["band_descriptions"],
-                })
+                }, group_ids=group_ids)
                 # Generate preview
                 preview_path = iu.save_preview(str(dest), str(PREVIEW_DIR), img_id)
                 conn = db.get_db()
@@ -501,6 +513,88 @@ def admin_images():
     return render_template("admin_images.html", cfg=cfg(),
                            images=images, groups=groups,
                            selected_group=group_id)
+
+
+@app.route("/api/images/<int:image_id>/groups", methods=["GET", "PUT"])
+def api_image_groups(image_id):
+    """Get or replace the project/group tags on an image."""
+    redir = require_admin()
+    if redir: return redir
+    img = db.get_image(image_id)
+    if not img:
+        abort(404)
+    if request.method == "GET":
+        return jsonify(db.get_image_groups(image_id))
+    data = request.get_json(silent=True) or {}
+    db.set_image_groups(image_id, data.get("group_ids") or [])
+    return jsonify(db.get_image_groups(image_id))
+
+
+# ── Label Areas ───────────────────────────────────────────────────────────────
+# Admin-defined rectangles marking the part(s) of an image workers should
+# focus on. Multiple per image; also usable as crop regions for the
+# TorchGeo raster export.
+
+@app.route("/admin/images/<int:image_id>/areas")
+def admin_image_areas(image_id):
+    redir = require_admin()
+    if redir: return redir
+    img = db.get_image(image_id)
+    if not img or not img.get("filepath") or img["filepath"] == "free_label":
+        abort(404)
+    areas = db.get_label_areas(image_id=image_id)
+    return render_template("admin_image_areas.html", cfg=cfg(), img=img, areas=areas)
+
+
+@app.route("/api/images/<int:image_id>/label-areas", methods=["GET", "POST"])
+def api_label_areas(image_id):
+    if request.method == "GET":
+        if not session.get("is_admin") and not session.get("worker_name"):
+            return jsonify({"error": "Login required"}), 401
+        return jsonify(db.get_label_areas(image_id=image_id))
+
+    redir = require_admin()
+    if redir: return jsonify({"error": "Admin login required"}), 401
+    data = request.get_json(silent=True) or {}
+    geometry = data.get("geometry")
+    if not geometry:
+        return jsonify({"error": "geometry is required"}), 400
+    area_id = db.add_label_area(
+        image_id, json.dumps(geometry),
+        name=data.get("name"), created_by=session.get("is_admin") and "admin",
+    )
+    return jsonify({"id": area_id, "status": "created"}), 201
+
+
+@app.route("/api/label-areas/<int:area_id>", methods=["DELETE"])
+def api_delete_label_area(area_id):
+    redir = require_admin()
+    if redir: return jsonify({"error": "Admin login required"}), 401
+    db.delete_label_area(area_id)
+    return jsonify({"status": "deleted"})
+
+
+@app.route("/api/label-areas/geojson")
+def api_label_areas_geojson():
+    """All label areas, for the worker map overlay or export preview."""
+    image_id = request.args.get("image_id", type=int)
+    areas = db.get_label_areas(image_id=image_id)
+    features = []
+    for a in areas:
+        try:
+            geom = json.loads(a["geojson"])
+        except Exception:
+            continue
+        features.append({
+            "type": "Feature",
+            "geometry": geom,
+            "properties": {
+                "id": a["id"], "image_id": a["image_id"],
+                "name": a.get("name") or "",
+                "image_file": a.get("original_filename", ""),
+            }
+        })
+    return jsonify({"type": "FeatureCollection", "features": features})
 
 
 @app.route("/admin/images/<int:image_id>/delete", methods=["POST"])
@@ -674,7 +768,8 @@ def admin_export():
     groups  = db.get_groups()
     classes = db.get_classes(active_only=False)
     return render_template("admin_export.html", cfg=cfg(),
-                           groups=groups, classes=classes)
+                           groups=groups, classes=classes,
+                           crs_presets=gu.CRS_PRESETS)
 
 
 @app.route("/admin/export/download", methods=["POST"])
@@ -752,7 +847,8 @@ def worker_export():
     groups  = db.get_groups()
     classes = db.get_classes(active_only=False)
     return render_template("worker_export.html", cfg=cfg(),
-                           groups=groups, classes=classes, worker=worker)
+                           groups=groups, classes=classes, worker=worker,
+                           crs_presets=gu.CRS_PRESETS)
 
 
 @app.route("/worker/export/download", methods=["POST"])
@@ -1169,33 +1265,71 @@ def api_free_grid_visit():
 #  SHARED EXPORT LOGIC
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def _images_with_label_summary(group_id=None, class_id=None, worker_name=None):
+    """Images with per-image class/worker/label-count summary attached,
+    used both as the 'footprints' layer and as the companion layer bundled
+    into a 'labels' export."""
+    images = db.get_images(group_id=group_id)
+    for img in images:
+        labels = db.get_labels(image_id=img["id"], class_id=class_id, worker_name=worker_name)
+        img["label_count"] = len(labels)
+        img["classes"] = ", ".join(sorted({l.get("class_name", "") for l in labels} - {""}))
+        img["workers"] = ", ".join(sorted({l["worker_name"] for l in labels}))
+    return images
+
+
+def _roi_geom_from_form(form_data):
+    roi_raw = form_data.get("roi_geojson") or None
+    if not roi_raw:
+        return None
+    try:
+        return gu.parse_roi_geojson(roi_raw)
+    except Exception:
+        return None
+
+
 def _do_export(form_data):
     export_type = form_data.get("export_type", "labels")
     fmt         = form_data.get("format", "geojson")
     group_id    = form_data.get("group_id") or None
     class_id    = form_data.get("class_id") or None
     worker_name = form_data.get("worker_name") or None
+    crs_choice  = form_data.get("crs") or "wgs84"
+    custom_epsg = form_data.get("custom_epsg") or None
 
     if group_id:  group_id  = int(group_id)
     if class_id:  class_id  = int(class_id)
 
     try:
-        if export_type == "footprints":
-            images = db.get_images(group_id=group_id)
-            # Attach class summary to each image
-            for img in images:
-                labels = db.get_labels(image_id=img["id"],
-                                       class_id=class_id,
-                                       worker_name=worker_name)
-                img["label_count"] = len(labels)
-                img["classes"]  = ", ".join(sorted({l.get("class_name","") for l in labels} - {""}))
-                img["workers"]  = ", ".join(sorted({l["worker_name"] for l in labels}))
-            data, fname, mime = eu.export_footprints(images, fmt)
+        roi_geom = _roi_geom_from_form(form_data)
+
+        # Every export bundles labels + footprints + label areas together
+        # (whichever exist) so the exported files always carry enough
+        # metadata to reconstruct training data and to always resolve the
+        # right image for a label. `export_type` just picks which layer's
+        # filters (class/worker) drive the primary selection.
+        if export_type == "torchgeo":
+            crop_to_areas = _cfg_bool(form_data.get("crop_to_areas"), False)
+            images = _images_with_label_summary(group_id, class_id, worker_name)
+            labels = db.get_labels(class_id=class_id, worker_name=worker_name, group_id=group_id)
+            data, fname, mime, warns = tge.export_torchgeo_bundle(
+                images, labels, crop_to_areas=crop_to_areas,
+                crs_choice=crs_choice, custom_epsg=custom_epsg, roi_geom=roi_geom,
+            )
+            for w in warns:
+                flash(w, "warning")
         else:
-            labels = db.get_labels(class_id=class_id,
-                                   worker_name=worker_name,
-                                   group_id=group_id)
-            data, fname, mime = eu.export_labels(labels, fmt)
+            images = _images_with_label_summary(group_id, class_id, worker_name)
+            image_ids = [img["id"] for img in images]
+            labels = db.get_labels(class_id=class_id, worker_name=worker_name, group_id=group_id)
+            label_areas = []
+            for iid in image_ids:
+                label_areas.extend(db.get_label_areas(image_id=iid))
+
+            data, fname, mime = eu.export_bundle(
+                labels=labels, footprint_images=images, label_areas=label_areas,
+                fmt=fmt, crs_choice=crs_choice, custom_epsg=custom_epsg, roi_geom=roi_geom,
+            )
 
         if not data:
             flash("No data to export with those filters", "warning")
@@ -1205,6 +1339,9 @@ def _do_export(form_data):
                          mimetype=mime,
                          as_attachment=True,
                          download_name=fname)
+    except ValueError as e:
+        flash(str(e), "warning")
+        return redirect(request.referrer or url_for("root"))
     except Exception as e:
         app.logger.error(f"Export error: {e}\n{traceback.format_exc()}")
         flash(f"Export failed: {e}", "error")

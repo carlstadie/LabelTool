@@ -1,0 +1,54 @@
+{% extends "admin_base.html" %}
+{% block title %}Label Areas · {{ img.original_filename }} · {{ cfg.app_name }}{% endblock %}
+{% block content %}
+<div class="section-header">
+  <div class="section-title">
+    <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6v6H9z"/></svg>
+    Label Areas · {{ img.original_filename }}
+  </div>
+  <a class="btn btn-ghost" href="{{ url_for('admin_images') }}">Back to Images</a>
+</div>
+
+<div class="alert alert-info" style="font-size:.82rem;">
+  Draw one or more rectangles marking the area(s) workers should focus on. These are
+  shown to workers during labelling, and are used as the crop region for the
+  TorchGeo raster export.
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 300px;gap:1.25rem;align-items:start;">
+  <div class="card">
+    <div class="card-header">
+      <span style="font-weight:600;">Map</span>
+      <div style="margin-left:auto;display:flex;gap:.5rem;">
+        <button class="btn btn-primary btn-sm" id="btn-add-area" onclick="startDrawArea()">
+          <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="1"/></svg>
+          Add Label Area
+        </button>
+      </div>
+    </div>
+    <div id="area-map" style="height:600px;"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><span style="font-weight:600;">Areas (<span id="area-count">{{ areas|length }}</span>)</span></div>
+    <div class="card-body" id="area-list" style="padding:.5rem;">
+      <div class="empty-state" id="area-empty" style="{% if areas %}display:none;{% endif %}padding:1.5rem .5rem;">
+        No label areas yet. Click "Add Label Area" and draw a rectangle.
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const IMAGE_META = {
+  id: {{ img.id }},
+  wgs84_west: {{ img.wgs84_west or 0 }}, wgs84_south: {{ img.wgs84_south or 0 }},
+  wgs84_east: {{ img.wgs84_east or 0 }}, wgs84_north: {{ img.wgs84_north or 0 }},
+};
+const INITIAL_AREAS = {{ areas|tojson }};
+</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/label_areas.js"></script>
+{% endblock %}

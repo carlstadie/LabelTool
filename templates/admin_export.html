@@ -2,24 +2,31 @@
 {% block title %}Export · {{ cfg.app_name }}{% endblock %}
 {% block content %}
 <div class="section-header">
-  <div class="section-title">Export Labels &amp; Footprints</div>
+  <div class="section-title">Export Labels, Footprints &amp; Areas</div>
 </div>
 
-<div style="display:grid;grid-template-columns:320px 1fr;gap:1.5rem;align-items:start;">
+<div class="alert alert-info" style="font-size:.82rem;">
+  Every export bundles labels, image footprints and any label areas together (whichever
+  exist), all joinable on <code>image_id</code>, so the download is ready to turn into
+  training data. Use "TorchGeo Rasters" instead for actual cropped/reprojected imagery.
+</div>
+
+<div style="display:grid;grid-template-columns:340px 1fr;gap:1.5rem;align-items:start;">
 
   <!-- Export Panel -->
   <div class="card">
     <div class="card-header"><span style="font-weight:600;">Export Options</span></div>
     <div class="card-body">
-      <form method="POST" action="/admin/export/download">
+      <form method="POST" action="/admin/export/download" id="export-form">
         <div class="form-group">
           <label class="form-label">Export Type</label>
-          <select name="export_type" class="form-control" id="export-type-sel">
-            <option value="labels">Labels (geometries)</option>
-            <option value="footprints">Image Footprints</option>
+          <select name="export_type" class="form-control" id="export-type-sel" onchange="onExportTypeChange()">
+            <option value="labels">Labels (+ footprints + areas)</option>
+            <option value="footprints">Footprints (+ labels + areas)</option>
+            <option value="torchgeo">TorchGeo Rasters (.zip)</option>
           </select>
         </div>
-        <div class="form-group">
+        <div class="form-group" id="format-group">
           <label class="form-label">Format</label>
           <select name="format" class="form-control">
             <option value="geojson">GeoJSON</option>
@@ -29,10 +36,25 @@
             <option value="csv">CSV (WKT)</option>
           </select>
         </div>
+        <div class="form-group" id="crop-group" style="display:none;">
+          <label style="display:flex;align-items:center;gap:.5rem;font-size:.85rem;">
+            <input type="checkbox" name="crop_to_areas" value="1" checked>
+            Crop to label areas (recommended — unticking exports full scenes)
+          </label>
+        </div>
         <div class="form-group">
-          <label class="form-label">Filter by Group</label>
+          <label class="form-label">CRS</label>
+          <select name="crs" class="form-control" id="crs-sel" onchange="onCrsChange()">
+            {% for key, preset in crs_presets.items() %}
+            <option value="{{ key }}" {% if key == 'wgs84' %}selected{% endif %}>{{ preset.label }}</option>
+            {% endfor %}
+          </select>
+          <input type="text" name="custom_epsg" id="custom-epsg" class="form-control mt-1" placeholder="e.g. 32607" style="display:none;">
+        </div>
+        <div class="form-group">
+          <label class="form-label">Filter by Project</label>
           <select name="group_id" class="form-control">
-            <option value="">All Groups</option>
+            <option value="">All Projects</option>
             {% for g in groups %}
             <option value="{{ g.id }}">{{ g.name }}</option>
             {% endfor %}
@@ -46,6 +68,15 @@
             <option value="{{ c.id }}">{{ c.number }}. {{ c.name }}</option>
             {% endfor %}
           </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Region</label>
+          <div style="display:flex;gap:.5rem;">
+            <button type="button" class="btn btn-ghost btn-sm" style="flex:1;" id="btn-draw-roi" onclick="startDrawRoi()">Draw area on map</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-roi" onclick="clearRoi()" style="display:none;">Clear</button>
+          </div>
+          <div class="form-hint" id="roi-hint">No region drawn — exporting full extent.</div>
+          <input type="hidden" name="roi_geojson" id="roi-geojson-input">
         </div>
         <button type="submit" class="btn btn-primary" style="width:100%;">
           <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -73,6 +104,7 @@
     <div style="padding:.75rem 1rem;font-size:.78rem;color:var(--gray-500);display:flex;gap:1rem;">
       <span>🔷 Labels</span>
       <span>🟦 Footprints</span>
+      <span>🟧 Areas</span>
       <span id="map-counts"></span>
     </div>
   </div>
@@ -85,6 +117,20 @@
 let exportMap;
 let labelsLayer;
 let footprintLayer;
+let areasLayer;
+let roiLayer = null;
+let roiDrawing = false;
+
+function onExportTypeChange() {
+  const type = document.getElementById('export-type-sel').value;
+  document.getElementById('format-group').style.display = (type === 'torchgeo') ? 'none' : '';
+  document.getElementById('crop-group').style.display = (type === 'torchgeo') ? '' : 'none';
+}
+
+function onCrsChange() {
+  const isCustom = document.getElementById('crs-sel').value === 'custom';
+  document.getElementById('custom-epsg').style.display = isCustom ? '' : 'none';
+}
 
 function initExportMap() {
   if (exportMap) return;
@@ -103,6 +149,11 @@ function initExportMap() {
     onEachFeature: (f, l) => l.bindPopup(`<strong>${f.properties.filename || ''}</strong><br>Labels: ${f.properties.label_count || 0}<br>Classes: ${f.properties.classes || ''}`)
   }).addTo(exportMap);
 
+  areasLayer = L.geoJSON(null, {
+    style: { color: '#f59e0b', weight: 1.5, fillOpacity: 0.08, dashArray: '3 3' },
+    onEachFeature: (f, l) => l.bindPopup(`<strong>${f.properties.name || 'Area'}</strong><br>Image: ${f.properties.image_file || ''}`)
+  }).addTo(exportMap);
+
   setTimeout(() => exportMap.invalidateSize(), 50);
 }
 
@@ -112,32 +163,98 @@ async function loadMapData() {
   const qs = gid ? '?group_id=' + gid : '';
 
   try {
-    const [labelsRes, fptRes] = await Promise.all([
+    const [labelsRes, fptRes, areasRes] = await Promise.all([
       fetch('/api/labels/geojson' + qs),
       fetch('/api/footprints/geojson' + qs),
+      fetch('/api/label-areas/geojson'),
     ]);
     const labelsData = await labelsRes.json();
     const fptData = await fptRes.json();
+    const areasData = await areasRes.json();
 
     labelsLayer.clearLayers();
     footprintLayer.clearLayers();
+    areasLayer.clearLayers();
     if (labelsData.features && labelsData.features.length) labelsLayer.addData(labelsData);
+    if (areasData.features && areasData.features.length) areasLayer.addData(areasData);
     if (fptData.features && fptData.features.length) {
       footprintLayer.addData(fptData);
       const b = footprintLayer.getBounds();
       if (b.isValid()) exportMap.fitBounds(b, { padding: [30, 30] });
     }
     document.getElementById('map-counts').textContent =
-      `${(labelsData.features && labelsData.features.length) || 0} labels · ${(fptData.features && fptData.features.length) || 0} footprints`;
+      `${(labelsData.features && labelsData.features.length) || 0} labels · ${(fptData.features && fptData.features.length) || 0} footprints · ${(areasData.features && areasData.features.length) || 0} areas`;
   } catch (err) {
     console.error('Failed loading export preview:', err);
     document.getElementById('map-counts').textContent = 'Preview failed to load';
   }
 }
 
+// ── ROI drawing: click "Draw area on map" then click points, double-click to close ──
+function startDrawRoi() {
+  if (roiDrawing) return;
+  clearRoi();
+  roiDrawing = true;
+  exportMap.dragging.disable();
+  document.getElementById('btn-draw-roi').textContent = 'Click to add points, double-click to finish';
+
+  let vertices = [];
+  let tempLine = null;
+  let markers = [];
+
+  const addVertexMarker = (latlng) => {
+    const m = L.circleMarker(latlng, { radius: 4, color: '#7c3aed', weight: 2, fillColor: '#fff', fillOpacity: 1 }).addTo(exportMap);
+    markers.push(m);
+  };
+
+  const onClick = (e) => {
+    vertices.push(e.latlng);
+    addVertexMarker(e.latlng);
+    if (vertices.length >= 2) {
+      if (tempLine) exportMap.removeLayer(tempLine);
+      tempLine = L.polyline(vertices, { color: '#7c3aed', weight: 2, opacity: 0.7 }).addTo(exportMap);
+    }
+  };
+
+  const finish = () => {
+    exportMap.off('click', onClick);
+    exportMap.off('dblclick', onDblClick);
+    exportMap.off('contextmenu', onContextMenu);
+    exportMap.dragging.enable();
+    roiDrawing = false;
+    document.getElementById('btn-draw-roi').textContent = 'Draw area on map';
+
+    if (tempLine) exportMap.removeLayer(tempLine);
+    markers.forEach(m => exportMap.removeLayer(m));
+
+    if (vertices.length < 3) return;
+    roiLayer = L.polygon(vertices, { color: '#7c3aed', weight: 2, fillOpacity: 0.08 }).addTo(exportMap);
+    const geojson = roiLayer.toGeoJSON();
+    document.getElementById('roi-geojson-input').value = JSON.stringify(geojson.geometry);
+    document.getElementById('roi-hint').textContent = 'Region drawn — export will be clipped to it.';
+    document.getElementById('btn-clear-roi').style.display = '';
+  };
+
+  const onDblClick = () => { finish(); };
+  const onContextMenu = (e) => { if (e.originalEvent) e.originalEvent.preventDefault(); finish(); };
+
+  exportMap.on('click', onClick);
+  exportMap.on('dblclick', onDblClick);
+  exportMap.on('contextmenu', onContextMenu);
+}
+
+function clearRoi() {
+  if (roiLayer) { exportMap.removeLayer(roiLayer); roiLayer = null; }
+  document.getElementById('roi-geojson-input').value = '';
+  document.getElementById('roi-hint').textContent = 'No region drawn — exporting full extent.';
+  document.getElementById('btn-clear-roi').style.display = 'none';
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   const groupFilter = document.getElementById('map-group-filter');
   if (groupFilter) groupFilter.addEventListener('change', loadMapData);
+  onExportTypeChange();
+  onCrsChange();
   loadMapData();
 });
 </script>

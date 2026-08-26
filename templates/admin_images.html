@@ -16,7 +16,7 @@
 {% if images %}
 <div class="table-wrap">
 <table>
-  <thead><tr><th>Preview</th><th>Filename</th><th>Group</th><th>Size</th><th>Bands</th><th>Resolution</th><th>Labels</th><th>Status</th><th></th></tr></thead>
+  <thead><tr><th>Preview</th><th>Filename</th><th>Projects</th><th>Size</th><th>Bands</th><th>Resolution</th><th>Labels</th><th>Areas</th><th>Status</th><th></th></tr></thead>
   <tbody>
   {% for img in images %}
   <tr>
@@ -31,11 +31,26 @@
       <strong style="font-size:.85rem;">{{ img.original_filename }}</strong><br>
       <span class="text-mono" style="font-size:.7rem;color:var(--gray-500);">{{ img.crs or 'Unknown CRS' }}</span>
     </td>
-    <td><span class="badge badge-ice">{{ img.group_name or '—' }}</span></td>
+    <td>
+      <div class="tag-cell" id="tags-{{ img.id }}" style="display:flex;flex-wrap:wrap;gap:.25rem;align-items:center;">
+        {% for g in img.groups %}
+        <span class="badge badge-ice">{{ g.name }}</span>
+        {% else %}
+        <span class="badge badge-neutral">—</span>
+        {% endfor %}
+        <button class="btn btn-ghost btn-sm" style="padding:.1rem .35rem;font-size:.7rem;"
+                onclick="openTagEditor({{ img.id }}, {{ (img.groups | map(attribute='id') | list) | tojson }})" title="Edit projects">✎</button>
+      </div>
+    </td>
     <td class="font-mono" style="font-size:.78rem;">{{ img.width }}×{{ img.height }}</td>
     <td class="font-mono" style="font-size:.78rem;">{{ img.band_count }}</td>
     <td class="font-mono" style="font-size:.75rem;">{{ '%.2f'|format(img.resolution_x or 0) }}m</td>
     <td class="font-mono">{{ img.label_count }}</td>
+    <td>
+      <a href="/admin/images/{{ img.id }}/areas" class="badge {% if img.area_count %}badge-ice{% else %}badge-neutral{% endif %}" title="Define label areas">
+        {{ img.area_count }} area{{ 's' if img.area_count != 1 else '' }}
+      </a>
+    </td>
     <td><span class="badge badge-{{ img.status }}">{{ img.status }}</span></td>
     <td>
       <div style="display:flex;gap:.3rem;">
@@ -57,4 +72,55 @@
 {% else %}
 <div class="empty-state"><div class="empty-state-icon">🛰️</div>No images found<br><a href="/admin/upload" class="btn btn-primary mt-2">Upload Images</a></div>
 {% endif %}
+
+<!-- Tag editor modal -->
+<div id="tagEditorModal" class="lt-modal" hidden>
+  <div class="lt-modal-backdrop" onclick="closeTagEditor()"></div>
+  <div class="lt-modal-panel" style="max-width:420px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem;">
+      <h5 style="margin:0;">Edit Projects</h5>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="closeTagEditor()">Close</button>
+    </div>
+    <div id="tagEditorList" style="display:flex;flex-direction:column;gap:.4rem;max-height:320px;overflow:auto;">
+      {% for g in groups %}
+      <label style="display:flex;align-items:center;gap:.5rem;font-size:.85rem;">
+        <input type="checkbox" class="tag-editor-checkbox" value="{{ g.id }}"> {{ g.name }}
+      </label>
+      {% endfor %}
+    </div>
+    <button class="btn btn-primary mt-2" style="width:100%;" onclick="saveTagEditor()">Save</button>
+  </div>
+</div>
+
+<script>
+let tagEditorImageId = null;
+
+function openTagEditor(imageId, currentGroupIds) {
+  tagEditorImageId = imageId;
+  document.querySelectorAll('.tag-editor-checkbox').forEach(cb => {
+    cb.checked = currentGroupIds.map(String).includes(cb.value);
+  });
+  document.getElementById('tagEditorModal').hidden = false;
+}
+
+function closeTagEditor() {
+  document.getElementById('tagEditorModal').hidden = true;
+  tagEditorImageId = null;
+}
+
+async function saveTagEditor() {
+  if (!tagEditorImageId) return;
+  const group_ids = [...document.querySelectorAll('.tag-editor-checkbox:checked')].map(cb => parseInt(cb.value, 10));
+  try {
+    await fetch(`/api/images/${tagEditorImageId}/groups`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ group_ids }),
+    });
+    window.location.reload();
+  } catch (err) {
+    alert('Could not save projects');
+  }
+}
+</script>
 {% endblock %}

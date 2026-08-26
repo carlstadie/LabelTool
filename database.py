@@ -122,7 +122,40 @@ def init_db():
         source_type TEXT DEFAULT 'image',
         created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
+
+    -- Many-to-many image <-> group "tags". Replaces the single group_id FK
+    -- on images as the source of truth; an image can belong to any number
+    -- of projects/groups. images.group_id is kept only for backward
+    -- compatibility with old databases and is migrated below.
+    CREATE TABLE IF NOT EXISTS image_groups (
+        image_id   INTEGER NOT NULL REFERENCES images(id) ON DELETE CASCADE,
+        group_id   INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        PRIMARY KEY (image_id, group_id)
+    );
+
+    -- Admin-defined rectangular areas of interest on an image. Shown to
+    -- workers as a focus aid during labelling and usable as a crop region
+    -- for the TorchGeo raster export.
+    CREATE TABLE IF NOT EXISTS label_areas (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        image_id    INTEGER NOT NULL REFERENCES images(id) ON DELETE CASCADE,
+        name        TEXT,
+        geojson     TEXT NOT NULL,
+        created_by  TEXT,
+        created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
     """)
+
+    # Migrate legacy single group_id values into the image_groups tag table.
+    # Idempotent (INSERT OR IGNORE) so it's safe to run on every startup.
+    legacy_rows = db.execute(
+        "SELECT id, group_id FROM images WHERE group_id IS NOT NULL"
+    ).fetchall()
+    for row in legacy_rows:
+        db.execute(
+            "INSERT OR IGNORE INTO image_groups (image_id, group_id) VALUES (?,?)",
+            (row["id"], row["group_id"]),
+        )
 
     # Backward-compatible migration for existing databases.
     existing_examples = db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='class_examples'").fetchone()
@@ -341,8 +374,8 @@ def mark_free_label_cell_visited(cell_key: str, worker_name: str):
 def get_groups():
     db = get_db()
     rows = db.execute("""
-        SELECT g.*, COUNT(i.id) AS image_count
-        FROM groups g LEFT JOIN images i ON i.group_id = g.id
+        SELECT g.*, COUNT(ig.image_id) AS image_count
+        FROM groups g LEFT JOIN image_groups ig ON ig.group_id = g.id
         GROUP BY g.id ORDER BY g.name
     """).fetchall()
     db.close()
@@ -368,7 +401,18 @@ def delete_group(gid):
 
 # ── Images ────────────────────────────────────────────────────────────────────
 
-def add_image(data: dict):
+def add_image(data: dict, group_ids=None):
+    """Insert an image and tag it into zero or more groups/projects.
+
+    `group_ids` replaces the old single group_id FK — an image can be
+    tagged into any number of projects. The legacy `group_id` column is
+    still populated (first tag, or None) purely for backward compatibility
+    with any external tooling that reads it directly.
+    """
+    group_ids = [int(g) for g in (group_ids or []) if g not in (None, "")]
+    data = dict(data)
+    data.setdefault("group_id", group_ids[0] if group_ids else None)
+
     db = get_db()
     cur = db.execute("""
         INSERT INTO images
@@ -382,40 +426,88 @@ def add_image(data: dict):
          :wgs84_west,:wgs84_south,:wgs84_east,:wgs84_north,
          :width,:height,:band_count,:resolution_x,:resolution_y,:nodata,:band_descriptions)
     """, data)
-    db.commit()
     iid = cur.lastrowid
+    for gid in dict.fromkeys(group_ids):  # de-dupe, keep order
+        db.execute("INSERT OR IGNORE INTO image_groups (image_id, group_id) VALUES (?,?)",
+                   (iid, gid))
+    db.commit()
     db.close()
     return iid
 
 
+def get_image_groups(image_id):
+    db = get_db()
+    rows = db.execute("""
+        SELECT g.* FROM groups g
+        JOIN image_groups ig ON ig.group_id = g.id
+        WHERE ig.image_id = ?
+        ORDER BY g.name
+    """, (image_id,)).fetchall()
+    db.close()
+    return [dict(r) for r in rows]
+
+
+def set_image_groups(image_id, group_ids):
+    """Replace the full set of group tags for an image."""
+    group_ids = [int(g) for g in (group_ids or []) if g not in (None, "")]
+    db = get_db()
+    db.execute("DELETE FROM image_groups WHERE image_id=?", (image_id,))
+    for gid in dict.fromkeys(group_ids):
+        db.execute("INSERT OR IGNORE INTO image_groups (image_id, group_id) VALUES (?,?)",
+                   (image_id, gid))
+    # Keep the legacy column loosely in sync (first tag, or NULL).
+    db.execute("UPDATE images SET group_id=? WHERE id=?",
+              (group_ids[0] if group_ids else None, image_id))
+    db.commit()
+    db.close()
+
+
+_IMAGE_TAGS_SELECT = """
+    SELECT i.*,
+           (SELECT COUNT(*) FROM labels l WHERE l.image_id=i.id) AS label_count,
+           (SELECT COUNT(*) FROM label_areas la WHERE la.image_id=i.id) AS area_count,
+           (SELECT GROUP_CONCAT(g.name, '||') FROM image_groups ig
+              JOIN groups g ON g.id=ig.group_id WHERE ig.image_id=i.id) AS group_names,
+           (SELECT GROUP_CONCAT(ig.group_id) FROM image_groups ig
+              WHERE ig.image_id=i.id) AS group_ids_csv
+    FROM images i
+"""
+
+
+def _row_with_tags(row):
+    d = dict(row)
+    names = d.pop("group_names", None)
+    ids = d.pop("group_ids_csv", None)
+    d["groups"] = [
+        {"id": int(gid), "name": name}
+        for gid, name in zip((ids or "").split(","), (names or "").split("||"))
+        if gid
+    ]
+    # Backward-compatible single-name field, used by older templates.
+    d["group_name"] = ", ".join(g["name"] for g in d["groups"]) if d["groups"] else None
+    return d
+
+
 def get_images(group_id=None, status=None):
     db = get_db()
-    q = """
-        SELECT i.*, g.name AS group_name,
-               (SELECT COUNT(*) FROM labels l WHERE l.image_id=i.id) AS label_count
-        FROM images i LEFT JOIN groups g ON i.group_id=g.id
-        WHERE 1=1
-    """
+    q = _IMAGE_TAGS_SELECT + " WHERE 1=1"
     params = []
     if group_id:
-        q += " AND i.group_id=?"; params.append(group_id)
+        q += " AND i.id IN (SELECT image_id FROM image_groups WHERE group_id=?)"
+        params.append(group_id)
     if status:
         q += " AND i.status=?"; params.append(status)
     q += " ORDER BY i.uploaded_at DESC"
     rows = db.execute(q, params).fetchall()
     db.close()
-    return [dict(r) for r in rows]
+    return [_row_with_tags(r) for r in rows]
 
 
 def get_image(image_id):
     db = get_db()
-    row = db.execute("""
-        SELECT i.*, g.name AS group_name
-        FROM images i LEFT JOIN groups g ON i.group_id=g.id
-        WHERE i.id=?
-    """, (image_id,)).fetchone()
+    row = db.execute(_IMAGE_TAGS_SELECT + " WHERE i.id=?", (image_id,)).fetchone()
     db.close()
-    return dict(row) if row else None
+    return _row_with_tags(row) if row else None
 
 
 def update_image_status(image_id, status, worker=None):
@@ -606,12 +698,12 @@ def get_labels(image_id=None, class_id=None, worker_name=None, group_id=None):
     db = get_db()
     q = """
         SELECT l.*, c.name AS class_name, c.color AS class_color, c.number AS class_number,
-               i.original_filename, i.group_id,
-               g.name AS group_name
+               i.original_filename, i.filepath AS image_filepath, i.crs AS image_crs,
+               (SELECT GROUP_CONCAT(g.name, ', ') FROM image_groups ig
+                  JOIN groups g ON g.id=ig.group_id WHERE ig.image_id=i.id) AS group_name
         FROM labels l
         JOIN images i ON l.image_id=i.id
         LEFT JOIN classes c ON l.class_id=c.id
-        LEFT JOIN groups g ON i.group_id=g.id
         WHERE 1=1
     """
     params = []
@@ -622,7 +714,8 @@ def get_labels(image_id=None, class_id=None, worker_name=None, group_id=None):
     if worker_name:
         q += " AND l.worker_name=?"; params.append(worker_name)
     if group_id:
-        q += " AND i.group_id=?"; params.append(group_id)
+        q += " AND i.id IN (SELECT image_id FROM image_groups WHERE group_id=?)"
+        params.append(group_id)
     q += " ORDER BY l.created_at DESC"
     rows = db.execute(q, params).fetchall()
     db.close()
@@ -632,6 +725,62 @@ def get_labels(image_id=None, class_id=None, worker_name=None, group_id=None):
 def delete_label(label_id):
     db = get_db()
     db.execute("DELETE FROM labels WHERE id=?", (label_id,))
+    db.commit()
+    db.close()
+
+
+# ── Label Areas ───────────────────────────────────────────────────────────────
+# Admin-defined rectangles marking the region(s) of an image that matter for
+# labelling. Shown to workers as a focus aid, and usable as the crop region
+# for the TorchGeo raster export.
+
+def get_label_areas(image_id=None):
+    db = get_db()
+    if image_id:
+        rows = db.execute(
+            "SELECT * FROM label_areas WHERE image_id=? ORDER BY id", (image_id,)
+        ).fetchall()
+    else:
+        rows = db.execute("""
+            SELECT la.*, i.original_filename, i.group_id
+            FROM label_areas la JOIN images i ON i.id = la.image_id
+            ORDER BY la.image_id, la.id
+        """).fetchall()
+    db.close()
+    return [dict(r) for r in rows]
+
+
+def add_label_area(image_id, geojson_str, name=None, created_by=None):
+    db = get_db()
+    cur = db.execute(
+        "INSERT INTO label_areas (image_id, name, geojson, created_by) VALUES (?,?,?,?)",
+        (image_id, name, geojson_str, created_by)
+    )
+    db.commit()
+    aid = cur.lastrowid
+    db.close()
+    return aid
+
+
+def delete_label_area(area_id):
+    db = get_db()
+    db.execute("DELETE FROM label_areas WHERE id=?", (area_id,))
+    db.commit()
+    db.close()
+
+
+def replace_label_areas(image_id, areas: list[dict], created_by=None):
+    """Replace all label areas for one image in a single transaction.
+    Each area dict needs a 'geojson' (str or dict) and optional 'name'.
+    """
+    db = get_db()
+    db.execute("DELETE FROM label_areas WHERE image_id=?", (image_id,))
+    for area in areas:
+        geojson_str = area["geojson"] if isinstance(area["geojson"], str) else json.dumps(area["geojson"])
+        db.execute(
+            "INSERT INTO label_areas (image_id, name, geojson, created_by) VALUES (?,?,?,?)",
+            (image_id, area.get("name"), geojson_str, created_by)
+        )
     db.commit()
     db.close()
 

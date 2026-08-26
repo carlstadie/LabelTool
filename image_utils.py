@@ -144,3 +144,82 @@ def save_preview(filepath: str, preview_dir: str, image_id: int,
     out_path = preview_root / f"{image_id}.png"
     out_path.write_bytes(png_bytes)
     return str(out_path.resolve())
+
+
+# ── Raster export (TorchGeo) ────────────────────────────────────────────────
+# Writes real, correctly-georeferenced GeoTIFFs (not the stretched 8-bit
+# preview PNGs above) — either the full source raster or cropped to a
+# label-area rectangle, optionally reprojected to a target CRS. These are
+# what actually go into the TorchGeo raster export.
+
+def export_raster_to_geotiff(filepath: str, out_path: str,
+                             wgs84_bounds=None, target_crs=None):
+    """
+    Write a GeoTIFF copy of `filepath`.
+
+    wgs84_bounds: optional (west, south, east, north) in EPSG:4326 to crop to
+                  (e.g. a label area). None = full extent.
+    target_crs:   optional CRS (e.g. "EPSG:32607") to reproject into.
+                  None = keep the source's native CRS.
+    """
+    if not HAS_RASTERIO:
+        raise RuntimeError("rasterio required")
+
+    from rasterio.warp import transform_bounds as _transform_bounds
+    from rasterio.windows import Window, from_bounds as _window_from_bounds
+
+    def _safe_intersection(window, full_window):
+        """Window.intersection() raises WindowError (not a zero-size window)
+        when the two windows don't overlap at all — turn that into the same
+        clean, catchable message as a partial-but-too-small overlap."""
+        try:
+            result = window.intersection(full_window)
+        except Exception:
+            raise ValueError("Requested area does not overlap the raster")
+        if result.width < 1 or result.height < 1:
+            raise ValueError("Requested area does not overlap the raster")
+        return result
+
+    with rasterio.open(filepath) as src:
+        dst_crs = target_crs or src.crs
+        needs_warp = target_crs is not None and str(target_crs) != str(src.crs)
+
+        if needs_warp:
+            from rasterio.vrt import WarpedVRT
+            with WarpedVRT(src, crs=dst_crs, resampling=Resampling.bilinear) as vrt:
+                if wgs84_bounds:
+                    left, bottom, right, top = _transform_bounds("EPSG:4326", dst_crs, *wgs84_bounds)
+                    window = vrt.window(left, bottom, right, top)
+                    window = window.round_offsets().round_lengths()
+                    window = _safe_intersection(window, Window(0, 0, vrt.width, vrt.height))
+                    data = vrt.read(window=window)
+                    transform = vrt.window_transform(window)
+                    profile = vrt.profile.copy()
+                    profile.update(driver="GTiff", height=data.shape[1], width=data.shape[2], transform=transform)
+                    with rasterio.open(out_path, "w", **profile) as dst:
+                        dst.write(data)
+                else:
+                    profile = vrt.profile.copy()
+                    profile.update(driver="GTiff")
+                    with rasterio.open(out_path, "w", **profile) as dst:
+                        for _, window in vrt.block_windows(1):
+                            dst.write(vrt.read(window=window), window=window)
+            return
+
+        # No reprojection needed — read/write directly against the source.
+        if wgs84_bounds:
+            left, bottom, right, top = _transform_bounds("EPSG:4326", src.crs, *wgs84_bounds)
+            window = _window_from_bounds(left, bottom, right, top, transform=src.transform)
+            window = window.round_offsets().round_lengths()
+            window = _safe_intersection(window, Window(0, 0, src.width, src.height))
+            data = src.read(window=window)
+            transform = src.window_transform(window)
+            profile = src.profile.copy()
+            profile.update(height=data.shape[1], width=data.shape[2], transform=transform)
+            with rasterio.open(out_path, "w", **profile) as dst:
+                dst.write(data)
+        else:
+            profile = src.profile.copy()
+            with rasterio.open(out_path, "w", **profile) as dst:
+                for _, window in src.block_windows(1):
+                    dst.write(src.read(window=window), window=window)

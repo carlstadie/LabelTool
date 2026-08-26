@@ -1189,6 +1189,8 @@ function onKeyDown(e) {
   const tag = document.activeElement.tagName.toLowerCase();
   if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
 
+  if (e.key === '?') { e.preventDefault(); toggleHotkeyOverlay(HOTKEY_GROUPS); return; }
+
   const pickerOpen = document.getElementById('class-picker-overlay').style.display !== 'none';
   if (currentMode === 'wand' && wand?.active && wand.pending) return;
 

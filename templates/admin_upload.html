@@ -13,14 +13,20 @@
   <div class="card">
     <div class="card-body">
       <div class="form-group">
-        <label class="form-label">Target Group</label>
-        <select class="form-control" id="group-select">
-          <option value="">— No group —</option>
+        <label class="form-label">Target Project(s)</label>
+        <div id="group-checks" style="display:flex;flex-wrap:wrap;gap:.5rem .9rem;padding:.5rem;border:1px solid var(--gray-200);border-radius:var(--radius);">
           {% for g in groups %}
-          <option value="{{ g.id }}">{{ g.name }} ({{ g.type }})</option>
+          <label style="display:flex;align-items:center;gap:.35rem;font-size:.83rem;">
+            <input type="checkbox" class="group-check" value="{{ g.id }}"> {{ g.name }}
+          </label>
+          {% else %}
+          <span style="font-size:.82rem;color:var(--gray-500);">No projects yet.</span>
           {% endfor %}
-        </select>
-        <div class="form-hint">Assign images to a group. <a href="/admin/groups">Create a new group →</a></div>
+        </div>
+        <div class="form-hint">
+          Tag images into any number of projects — an image can belong to more than one.
+          <a href="/admin/groups">Create a new project →</a>
+        </div>
       </div>
 
       <!-- Drop Zone -->
@@ -105,7 +111,7 @@ function removeFile(i) {
 }
 
 async function startUpload() {
-  const groupId = document.getElementById('group-select').value;
+  const groupIds = [...document.querySelectorAll('.group-check:checked')].map(cb => cb.value);
   document.getElementById('upload-btn').disabled = true;
   const results = [];
   for (let i = 0; i < selectedFiles.length; i++) {
@@ -114,14 +120,14 @@ async function startUpload() {
     document.getElementById(`status-${i}`).textContent = 'Uploading…';
     const fd = new FormData();
     fd.append('images', f);
-    if (groupId) fd.append('group_id', groupId);
+    groupIds.forEach(gid => fd.append('group_ids', gid));
     try {
       const r = await fetch('/admin/upload', { method: 'POST', body: fd });
       const json = await r.json();
       const res = json[0];
       document.getElementById(`progbar-${i}`).style.width = '100%';
       document.getElementById(`status-${i}`).innerHTML = res.status === 'ok'
-        ? '<span style="color:var(--success)">✓ Done</span>'
+        ? `<span style="color:var(--success)">✓ Done</span> <a href="/admin/images/${res.id}/areas" style="font-size:.72rem;margin-left:.4rem;">define areas →</a>`
         : `<span style="color:var(--danger)" title="${res.msg}">✗ Error</span>`;
       results.push(res);
     } catch(e) {

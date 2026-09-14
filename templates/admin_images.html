@@ -59,7 +59,7 @@
           <button class="btn btn-ghost btn-sm">Reopen</button>
         </form>
         {% endif %}
-        <form method="POST" action="/admin/images/{{ img.id }}/delete" style="display:inline;" onsubmit="return confirm('Delete image and all its labels?')">
+        <form method="POST" action="/admin/images/{{ img.id }}/delete" style="display:inline;" data-image-name="{{ img.original_filename | e }}">
           <button class="btn btn-danger btn-sm">Delete</button>
         </form>
       </div>
@@ -92,8 +92,49 @@
   </div>
 </div>
 
+<div id="deleteImageWarningModal" class="lt-modal" hidden>
+  <div id="deleteImageWarningBackdrop" class="lt-modal-backdrop"></div>
+  <div class="lt-modal-panel" style="max-width:420px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem;">
+      <h5 id="deleteImageWarningTitle" style="margin:0;">Delete image?</h5>
+      <button type="button" class="btn btn-ghost btn-sm" id="deleteImageWarningCancel">Cancel</button>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:.75rem;">
+      <p style="margin:0;color:var(--text-color,inherit);">
+        Deleting this image also removes all labels associated with it. This action cannot be undone.
+      </p>
+      <label style="display:flex;align-items:center;gap:.5rem;font-size:.82rem;">
+        <input type="checkbox" id="deleteImageWarningCheckbox">
+        Don't show this warning again
+      </label>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem;">
+      <button type="button" class="btn btn-ghost btn-sm" id="deleteImageWarningCancelSecondary">Cancel</button>
+      <button type="button" class="btn btn-danger btn-sm" id="deleteImageWarningConfirm">Delete Anyway</button>
+    </div>
+  </div>
+</div>
+
 <script>
 let tagEditorImageId = null;
+const DELETE_WARNING_KEY = 'admin-image-delete-warning-suppressed';
+let pendingDeleteForm = null;
+
+function isDeleteWarningSuppressed() {
+  try {
+    return localStorage.getItem(DELETE_WARNING_KEY) === 'true';
+  } catch (err) {
+    return false;
+  }
+}
+
+function setDeleteWarningSuppressed(suppressed) {
+  try {
+    localStorage.setItem(DELETE_WARNING_KEY, String(Boolean(suppressed)));
+  } catch (err) {
+    // In private browsing or restricted storage, silently ignore.
+  }
+}
 
 function openTagEditor(imageId, currentGroupIds) {
   tagEditorImageId = imageId;
@@ -106,6 +147,12 @@ function openTagEditor(imageId, currentGroupIds) {
 function closeTagEditor() {
   document.getElementById('tagEditorModal').hidden = true;
   tagEditorImageId = null;
+}
+
+function closeDeleteWarning() {
+  document.getElementById('deleteImageWarningModal').hidden = true;
+  pendingDeleteForm = null;
+  document.getElementById('deleteImageWarningCheckbox').checked = false;
 }
 
 async function saveTagEditor() {
@@ -122,5 +169,46 @@ async function saveTagEditor() {
     alert('Could not save projects');
   }
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+  const modal = document.getElementById('deleteImageWarningModal');
+  const title = document.getElementById('deleteImageWarningTitle');
+  const confirmButton = document.getElementById('deleteImageWarningConfirm');
+  const cancelButtons = [
+    document.getElementById('deleteImageWarningCancel'),
+    document.getElementById('deleteImageWarningCancelSecondary'),
+    document.getElementById('deleteImageWarningBackdrop'),
+  ];
+
+  cancelButtons.forEach((button) => {
+    if (!button) return;
+    button.addEventListener('click', closeDeleteWarning);
+  });
+
+  confirmButton.addEventListener('click', () => {
+    const form = pendingDeleteForm;
+    if (document.getElementById('deleteImageWarningCheckbox').checked) {
+      setDeleteWarningSuppressed(true);
+    }
+    closeDeleteWarning();
+    if (form) {
+      form.submit();
+    }
+  });
+
+  document.querySelectorAll('form[action$="/delete"]').forEach((form) => {
+    form.addEventListener('submit', (event) => {
+      if (isDeleteWarningSuppressed()) {
+        return;
+      }
+      event.preventDefault();
+      pendingDeleteForm = form;
+      const fileName = form.dataset.imageName || 'this image';
+      title.textContent = `Delete "${fileName}"?`;
+      modal.hidden = false;
+      document.getElementById('deleteImageWarningCheckbox').checked = false;
+    });
+  });
+});
 </script>
 {% endblock %}

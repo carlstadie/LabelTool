@@ -390,7 +390,7 @@ pixi install</code></pre>
         </ul>
         <h4 style="margin-top:1.25rem;">Reopening and deleting</h4>
         <p><strong>Reopen</strong> puts a finished image back into the queue and clears its assignment. Use it for review passes, or when somebody completed a scene by accident. It's completely safe; the labels stay.</p>
-        <p style="margin-top:.75rem;"><strong>Delete</strong> removes the image <em>and every label drawn on it</em>, with no undo. Export first. Always.</p>
+        <p style="margin-top:.75rem;"><strong>Delete</strong> removes the image <em>and every label drawn on it</em>, with no undo. Export first. Always. In the admin image list, the confirmation popup makes this explicit and can be silenced for future deletions if you tick the checkbox.</p>
         <div class="callout">
           <strong>Export before you finish, not after</strong>
           As soon as a handful of scenes are done, export to GeoPackage and open it in QGIS. Check the geometry lands where it should and the attributes are what your pipeline expects. Discovering a schema problem after twenty thousand labels is a bad afternoon.

@@ -89,7 +89,14 @@ const FREE_TO_WAND_BASEMAP_ID = {
 
 // ── Init ────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
-  map = L.map('map', { zoomControl: true, attributionControl: true });
+  map = L.map('map', {
+    zoomControl: true,
+    attributionControl: true,
+    worldCopyJump: false,
+    maxBounds: [[-85, -180], [85, 180]],
+    maxBoundsViscosity: 1.0,
+    bounceAtZoomLimits: false,
+  });
   map.setView([72, 90], 5);
 
   existingItems = new L.FeatureGroup();
@@ -366,11 +373,12 @@ function applyBasemap(id) {
   if (tileLayer) map.removeLayer(tileLayer);
 
   if (bm.type === 'bing') {
-    tileLayer = new BingLayer('', { maxZoom: bm.max || 20, attribution: bm.attr }).addTo(map);
+    tileLayer = new BingLayer('', { maxZoom: bm.max || 20, attribution: bm.attr, noWrap: true }).addTo(map);
   } else {
     const opts = {
       maxZoom: bm.max || 19,
       attribution: bm.attr,
+      noWrap: true,
     };
     if (bm.subs) {
       opts.subdomains = bm.subs;
